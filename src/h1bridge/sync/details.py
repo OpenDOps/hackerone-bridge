@@ -82,9 +82,11 @@ UPSERT_SWAG = (
 )
 
 UPSERT_ATTACHMENT = (
-    "INSERT INTO attachment(id, report_id, file_name, content_type, file_size) VALUES (?, ?, ?, ?, ?)"
+    "INSERT INTO attachment(id, report_id, file_name, content_type, file_size, expiring_url)"
+    " VALUES (?, ?, ?, ?, ?, ?)"
     " ON CONFLICT(id) DO UPDATE SET file_name = excluded.file_name,"
-    " content_type = excluded.content_type, file_size = excluded.file_size"
+    " content_type = excluded.content_type, file_size = excluded.file_size,"
+    " expiring_url = excluded.expiring_url"
 )
 
 
@@ -221,6 +223,7 @@ def _upsert_attachment(conn: sqlite3.Connection, report_id: str, attachment_item
             attributes.get("file_name"),
             attributes.get("content_type"),
             attributes.get("file_size"),
+            attributes.get("expiring_url"),
         ),
     )
 

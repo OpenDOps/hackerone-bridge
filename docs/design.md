@@ -390,14 +390,14 @@ sequenceDiagram
 
 ### 6.5 Brief
 
-`h1b brief --since <timestamp>` (or `--last`, which uses the previous brief's watermark) writes `triage_brief` and prints markdown: the counts of new reports by component, scope, severity and kind; one line per report with its id, title, component, scope, severity, summary and the best duplicate verdict; then the `possible_regression` and `needs_operator` lists. `--format json` is for other tools; `--out` writes a file under `exports/`; a Discord webhook (`H1BRIDGE_DISCORD_WEBHOOK`) receives the markdown when the variable is set, which is opt-in because the brief names undisclosed reports.
+`h1b brief --since <timestamp>` (or `--last`, which uses the previous brief's watermark) writes `triage_brief` and prints markdown: the counts of new reports by component, scope, severity and kind; one line per report with its id, title, component, scope, severity, summary and the best duplicate verdict; then the `possible_regression` and `needs_operator` lists. `--format json` is for other tools; `--out` writes a file under `exports/`; a Discord webhook (`H1BRIDGE_DISCORD_WEBHOOK`) receives the markdown when the variable is set, which is opt-in because the brief names undisclosed reports. The `--since` window is `report.first_seen_at`, so a report submitted before the previous brief but synced after it still appears; duplicate candidates the operator rejected or superseded are hidden and count as no regression; a line keeps the title and the summary on one line with markup neutralised; at most 1,000 reports are listed (the note says how many were left out) while the counts cover all of them; a `since` that is not an ISO timestamp is refused.
 
 ### 6.6 Views and exports for the review skill
 
-- Rewarded means `bounty.amount + bounty.bonus_amount > 0` or `swag_awarded_at IS NOT NULL`; triaged means `state` in (`triaged`, `retesting`, `resolved`) or `triaged_at IS NOT NULL`.
+- Rewarded means `bounty_awarded_at IS NOT NULL` or `swag_awarded_at IS NOT NULL` in the report-filter grammar (`search/query.py` `rewarded`); triaged means `state` in (`triaged`, `retesting`, `resolved`) or `triaged_at IS NOT NULL`.
 - The web UI's category pages (`/categories/component/<id>`, `/categories/scope/<asset>`, `/categories/kind/<id>`, `/categories/cwe/<id>`) show the counts, the severity mix, the bounty sum and the time series for the triaged and rewarded reports, with the filters of the report table.
 - `h1b export corpus --filter "rewarded and state in (resolved, triaged)" --format markdown|jsonl` writes one document per report under `exports/corpus/<date>/`: id, title, summary, component, scope, kind, CWE, severity, bounty, the bridge's entities, and with `--include-body` the plain text body. Reporter names are left out unless `--include-reporter` is given. This is the training material.
-- `h1b export known --component <id> [--state resolved]` writes one finding title per line, the format the review skill's `--known <file>` option reads; following `review-core/templates/known-findings.example.md` it carries questions only, never conclusions, so a blind review stays blind.
+- `h1b export known --component <id> [--state resolved]` writes one finding title per line, the format the review skill's `--known <file>` option reads; following `review-core/templates/known-findings.example.md` it carries questions only, never conclusions, so a blind review stays blind. A leading `#` is stripped from a title because the reader ignores comment lines; tabs and newlines are flattened so each title stays on one line; the limit applies before de-duplication, so fewer titles than the limit can be returned.
 
 ### 6.7 Compare with the review skill
 
@@ -570,11 +570,11 @@ One strict file, `config.toml`, validated by the pydantic models of `config.py`;
 | Milestone | Delivers | Done when | Status |
 | --- | --- | --- | --- |
 | M0 Skeleton | Project, config, taxonomy, schema, clients, `doctor`, `auth login` | `h1b doctor` passes against the real program with read permissions | code complete 2026-12-28 (`d6ad7da`); done-when closes when the operator runs `h1b auth login` |
-| M1 Sync and search | Full and incremental sync, raw archive, FTS, `report get`, `search --mode fts` | A re-run of the incremental sync changes nothing on a quiet program; the fixtures tests pass | pending |
-| M2 Enrichment and brief | Rules, `summary` and `classify`, `enrich`, `brief`, `export known` | Every report has a summary and a component with a recorded source; the brief names module and scope | pending |
+| M1 Sync and search | Full and incremental sync, raw archive, FTS, `report get`, `search --mode fts` | A re-run of the incremental sync changes nothing on a quiet program; the fixtures tests pass | code complete 2026-12-28; the live smoke awaits the operator's token |
+| M2 Enrichment and brief | Rules, `summary` and `classify`, `enrich`, `brief`, `export known` | Every report has a summary and a component with a recorded source; the brief names module and scope | code complete 2026-12-28; live enrichment awaits the LLM keys |
 | M3 Vectors and triage | `BAAI/bge-m3` embeddings into the LanceDB tables, hybrid search, duplicate candidates and judge, `triage list/decide/apply`, web UI v1 | The operator triages a new report from the brief to the applied decision without another tool | pending |
 | M4 Compare | Review-file parser, registry, matcher, judge, lessons, `compare/<id>.md`, `proposals.md` | One comparison over the existing review runs and the reports of the same window is read and judged useful | pending |
-| M5 Publish | `plan`, `import-h1`, `draft-advisory`, `comment`, `advisory`, CVE sync, publication page | One real advisory is drafted, linked in a HackerOne comment, published and its CVE written back | pending |
+| M5 Publish | `plan`, `import-h1`, `draft-advisory`, `comment`, `advisory`, CVE sync, publication page | One real advisory is drafted, linked in a HackerOne comment, published and its CVE written back | in progress: gates, templates, write path, import-h1 landed; advisory flow pending |
 | M6 Operations | launchd job, `status`, `backup`, `log tail`, category pages, `export corpus` | A week of unattended runs; the corpus export feeds one review run through `--known` | pending |
 
 ## 12. Open questions for the operator

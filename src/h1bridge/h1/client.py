@@ -102,6 +102,15 @@ class H1Client:
     def delete(self, path: str) -> dict[str, Any]:
         return self._request("DELETE", path)
 
+    def post_multipart(self, path: str, files: dict[str, tuple[str, bytes, str]]) -> dict[str, Any]:
+        """Upload one multipart file (filename, content, content type); the write bucket guards the call."""
+        self._write_limiter.acquire()
+        response = self._http.post(path, files=files)
+        if response.status_code >= 400:
+            raise self._api_error(response)
+        payload: dict[str, Any] = response.json()
+        return payload
+
     def paginate(
         self, path: str, params: dict[str, Any] | None = None, *, page_cap: int = 2000
     ) -> Iterator[dict[str, Any]]:

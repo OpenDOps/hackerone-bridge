@@ -113,7 +113,12 @@ def full_report_payload() -> dict[str, Any]:
                         {
                             "id": "att1",
                             "type": "attachment",
-                            "attributes": {"file_name": "poc.txt", "content_type": "text/plain", "file_size": 42},
+                            "attributes": {
+                                "file_name": "poc.txt",
+                                "content_type": "text/plain",
+                                "file_size": 42,
+                                "expiring_url": "https://example.invalid/poc.txt",
+                            },
                         }
                     ]
                 },
@@ -189,8 +194,9 @@ def test_fetch_details_stores_report_and_enqueues_jobs(fake_clock: Any, conn, tm
     assert bounty is not None and bounty["amount"] == "500"
     summary = conn.execute("SELECT content, source FROM summary WHERE id = 'sum1'").fetchone()
     assert summary is not None and summary["content"] == "A settlement overflow."
-    attachment = conn.execute("SELECT file_name FROM attachment WHERE id = 'att1'").fetchone()
+    attachment = conn.execute("SELECT file_name, expiring_url FROM attachment WHERE id = 'att1'").fetchone()
     assert attachment is not None and attachment["file_name"] == "poc.txt"
+    assert attachment["expiring_url"] == "https://example.invalid/poc.txt"
 
     kinds = {str(row["kind"]) for row in conn.execute("SELECT kind FROM job")}
     assert kinds == {"enrich", "index", "triage"}

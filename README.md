@@ -12,6 +12,7 @@ Status: design (2026-12-28). Nothing under `src/` exists yet; the documents here
 | [`docs/components.md`](docs/components.md) | Every component with its responsibility, inputs, outputs and dependencies |
 | [`docs/api-notes.md`](docs/api-notes.md) | The HackerOne and GitHub endpoints the design uses, with limits, permissions and caveats |
 | [`docs/embeddings.md`](docs/embeddings.md) | How embeddings are computed and indexed: document templates, `BAAI/bge-m3`, the LanceDB layout, the cache and the retrieval eval |
+| [`docs/overview-plan.md`](docs/overview-plan.md) | The implementation plan: work items per milestone, the three parallel lanes, the operator-in-the-loop steps, the risks |
 | [`docs/publishing.md`](docs/publishing.md) | The publication runbook: gates, templates, the two-way link, idempotency, approvals |
 | [`docs/compare.md`](docs/compare.md) | The comparison with the review skill: parser contract, gates, judge contract, the why-not list, lessons |
 | [`docs/diagrams/`](docs/diagrams/) | Rendered SVG and PNG exports of the diagrams, whose Mermaid sources live inline in [`docs/design.md`](docs/design.md) |

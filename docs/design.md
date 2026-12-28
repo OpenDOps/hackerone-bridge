@@ -595,6 +595,7 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 | [components.md](components.md) | Every component with its responsibility, inputs, outputs and dependencies |
 | [api-notes.md](api-notes.md) | The HackerOne and GitHub endpoints the design uses, with limits, permissions and the caveats found in their documentation on 2026-12-28 |
 | [embeddings.md](embeddings.md) | How embeddings are computed and indexed: document templates, the `BAAI/bge-m3` setup, the LanceDB layout, the cache and the retrieval eval |
+| [overview-plan.md](overview-plan.md) | The implementation plan: work items per milestone, the three parallel lanes, the operator-in-the-loop steps, the risks |
 | [publishing.md](publishing.md) | The publication runbook: gates, templates, endpoints, idempotency, approvals |
 | [compare.md](compare.md) | The comparison method: parser contract, gates, judge contract, the why-not list, lessons |
 | [../config.example.toml](../config.example.toml) | Every configuration key with its default |

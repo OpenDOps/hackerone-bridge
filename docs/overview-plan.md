@@ -6,11 +6,11 @@ Status: plan, written 2026-12-28. The milestone list M0–M6 with its done-when 
 
 | # | Decision | Verdict | Status |
 | --- | --- | --- | --- |
-| P1 | Three parallel lanes: A (ingest and store), B (intelligence), C (integration and publishing); one owner per lane; three agents run in parallel, matching the operator's working style | recommended | open |
-| P2 | The contract files — `cli.py`, `store/schema.sql`, `config.py`, `taxonomy.py` — are written once in M0 by lane A, then owned by lane A; every other lane reads them and requests changes through the integrator | recommended | open |
-| P3 | One writer per file at any time; a lane ships its tests with its code and runs the [AGENTS.md](../AGENTS.md) gates before handing the milestone in | recommended | open |
-| P4 | Operator-in-the-loop steps are serial and gate the lanes (§5): the program token, fixture recording, the first real sync, the eval acceptance, the first advisory review | recommended | open |
-| P5 | A milestone is done when its lane's work items and the integration checklist (§4) both hold; the done-when of [design.md](design.md) §11 stays authoritative | recommended | open |
+| P1 | Three parallel lanes: A (ingest and store), B (intelligence), C (integration and publishing); one owner per lane; three agents run in parallel, matching the operator's working style | recommended | taken (operator, 2026-12-28) |
+| P2 | The contract files — `cli.py`, `store/schema.sql`, `config.py`, `taxonomy.py` — are written once in M0 by lane A, then owned by lane A; every other lane reads them and requests changes through the integrator | recommended | taken (operator, 2026-12-28) |
+| P3 | One writer per file at any time; a lane ships its tests with its code and runs the [AGENTS.md](../AGENTS.md) gates before handing the milestone in | recommended | taken (operator, 2026-12-28) |
+| P4 | Operator-in-the-loop steps are serial and gate the lanes (§5): the program token, fixture recording, the first real sync, the eval acceptance, the first advisory review | recommended | taken (operator, 2026-12-28) |
+| P5 | A milestone is done when its lane's work items and the integration checklist (§4) both hold; the done-when of [design.md](design.md) §11 stays authoritative | recommended | taken (operator, 2026-12-28) |
 
 ## 2. The lanes and the critical path
 

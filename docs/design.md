@@ -45,7 +45,85 @@ Taken decisions come from the operator's answers of 2026-12-28; the others are p
 
 ## 3. Architecture
 
-![Architecture](diagrams/architecture.svg)
+The diagrams of this document are Mermaid sources embedded as fenced blocks: VS Code with a Mermaid preview and GitHub render them in place, and `scripts/render-diagrams.sh` exports each `%% id:`-named block to `docs/diagrams/` as SVG and PNG.
+
+```mermaid
+%% id: architecture
+flowchart LR
+  subgraph OP["Operator machine"]
+    TERM["Terminal<br/>h1b CLI"]
+    BROWSER["Browser<br/>http://127.0.0.1:8765"]
+    CRON["launchd<br/>h1b run every 15 min"]
+  end
+
+  subgraph EXT["External services"]
+    H1["HackerOne API v1<br/>program (organization) token"]
+    GH["GitHub REST API<br/>repository security advisories, PRs, tags, releases"]
+    LLM["LLM endpoints<br/>OpenAI-compatible chat completions"]
+    EMB["Local embedder<br/>BAAI/bge-m3 via sentence-transformers<br/>hosted /embeddings as opt-in"]
+    REV["Review files<br/>.review-work/** review markdown"]
+  end
+
+  subgraph APP["h1bridge Python package"]
+    CLI["cli.py<br/>Typer command groups"]
+    WEB["web/<br/>FastAPI + Jinja + htmx, loopback only"]
+    subgraph PIPE["Pipeline stages, each resumable through the job queue"]
+      S1["sync<br/>scopes, reports, activities, attachments"]
+      S2["enrich<br/>scope, component, kind, CWE, summary"]
+      S3["index<br/>FTS5, identifier tokens, vectors"]
+      S4["triage<br/>new-report set, duplicate candidates, judge"]
+      S5["brief<br/>module x scope x severity x kind"]
+      S6["compare<br/>review registry, matcher, judge, lessons"]
+      S7["publish<br/>plan, gates, idempotent writes"]
+    end
+    SRV["search/<br/>reciprocal rank fusion"]
+    EXP["export/<br/>corpus, known, html"]
+    LLMC["llm/<br/>routing, JSON-schema calls, token log"]
+  end
+
+  subgraph DATA["Data directory, outside the repository"]
+    DB[("bridge.sqlite<br/>records + FTS5")]
+    LD[("lancedb/<br/>report_vectors, review_issue_vectors")]
+    RAW[("raw/report/id/ts.json.zst<br/>content-addressed, immutable")]
+    ATT[("attachments/<br/>quarantined, sha256, size-capped")]
+    OUT[("compare/, exports/, log/<br/>markdown, JSONL, audit log")]
+  end
+
+  TERM --> CLI
+  CRON --> CLI
+  BROWSER --> WEB
+  CLI --> S1
+  CLI --> S2
+  CLI --> S3
+  CLI --> S4
+  CLI --> S5
+  CLI --> S6
+  CLI --> S7
+  CLI --> SRV
+  CLI --> EXP
+  WEB --> DB
+  S1 --> H1
+  S7 --> H1
+  S7 --> GH
+  S2 --> LLMC
+  S4 --> LLMC
+  S6 --> LLMC
+  S6 --> REV
+  S3 --> EMB
+  EMB --> LD
+  LLMC --> LLM
+  S1 --> RAW
+  RAW --> DB
+  S1 --> ATT
+  S2 --> DB
+  S3 --> DB
+  S4 --> DB
+  S5 --> OUT
+  S6 --> OUT
+  S7 --> DB
+  SRV --> DB
+  EXP --> OUT
+```
 
 Five layers, each depending only on the layer below it:
 
@@ -100,7 +178,57 @@ Schema in `src/h1bridge/store/schema.sql`, migrations numbered `V<n>__<name>.sql
 
 ### 6.1 Sync
 
-![Sync sequence](diagrams/sequence-sync.svg)
+```mermaid
+%% id: sequence-sync
+sequenceDiagram
+  autonumber
+  participant OP as Operator or launchd
+  participant CLI as h1b CLI
+  participant SYNC as sync stage
+  participant H1 as HackerOne API
+  participant RAW as raw archive
+  participant DB as bridge.sqlite
+  participant JOB as job queue
+
+  OP->>CLI: h1b sync, full or incremental
+  CLI->>SYNC: run(program handle, mode)
+  SYNC->>DB: read sync_state watermarks
+  SYNC->>H1: GET /v1/programs/{handle}/structured_scopes, pages of 100
+  H1-->>SYNC: structured scopes
+  SYNC->>DB: upsert structured_scope
+  alt full sync, first run or h1b sync full
+    SYNC->>H1: GET /v1/reports?filter[program][]=handle and page[size]=100 and sort=created_at
+    loop follow links.next until absent
+      H1-->>SYNC: up to 100 report summaries
+      SYNC->>DB: upsert report rows from summaries
+    end
+    SYNC->>DB: select reports that have no detail yet
+  else incremental sync, the default
+    SYNC->>H1: GET /v1/incremental/activities?handle=handle and updated_at_after=watermark minus overlap and order=asc
+    loop follow links.next until absent
+      H1-->>SYNC: activities plus meta.max_updated_at
+      SYNC->>DB: upsert activity rows, idempotent by activity id
+    end
+    SYNC->>DB: advance the watermark only after the last page is stored
+    SYNC->>DB: affected report ids, plus reports whose last_activity_at moved
+  end
+  loop every selected report id, 4 workers, token bucket at 240 requests per minute
+    SYNC->>H1: GET /v1/reports/{id}
+    H1-->>SYNC: full report with activities, attachments, bounties, summaries
+    SYNC->>RAW: write raw/report/{id}/{fetched_at}.json.zst, keyed by content hash
+    SYNC->>DB: upsert report, report_body, activity, bounty, swag, summary, attachment
+    SYNC->>JOB: enqueue enrich and index, triage when the report is untriaged
+  end
+  opt rate limit hit
+    H1-xSYNC: 429 with Retry-After
+    SYNC->>SYNC: wait Retry-After seconds, retry the same request
+  end
+  SYNC->>H1: GET /v1/reports?filter[program][]=handle and filter[triaged_at__null]=true
+  H1-->>SYNC: the untriaged set, the safety net for a missed activity
+  SYNC->>DB: upsert the new-report set, write sync_state
+  SYNC-->>CLI: counts fetched, changed, new, untriaged
+  CLI-->>OP: summary table
+```
 
 - Authentication is HTTP Basic with the token identifier as the user name and the token as the password; both come from `H1BRIDGE_H1_API_IDENTIFIER` and `H1BRIDGE_H1_API_TOKEN` or from Keychain (`h1b auth login` stores them).
 - The client keeps two token buckets: reads at `read_requests_per_minute` (240, 80 percent of the 300 the API documents for report pages) and writes at `write_requests_per_20_seconds` (20 of 25). A 429 waits for `Retry-After` and retries the same request; a 5xx backs off exponentially for at most `max_retries`.
@@ -115,7 +243,75 @@ Schema in `src/h1bridge/store/schema.sql`, migrations numbered `V<n>__<name>.sql
 
 ### 6.2 Enrichment
 
-![Dataflow](diagrams/dataflow.svg)
+```mermaid
+%% id: dataflow
+flowchart TD
+  H1API["HackerOne API<br/>GET /v1/reports, GET /v1/reports/{id}<br/>GET /v1/incremental/activities<br/>GET /v1/programs/{handle}/structured_scopes"]
+  RAW[("raw/report/{id}/{fetched_at}.json.zst<br/>immutable, content-addressed")]
+  NORM["SQLite normalized tables<br/>report, report_body, activity, bounty, swag, summary, attachment, structured_scope"]
+  QUEUE[("job queue<br/>job(kind, key, state)")]
+  RULES["taxonomy.toml rules<br/>scope from structured_scope<br/>component from asset and path patterns"]
+  UNTRUSTED["untrusted-text wrapper<br/>delimited block, system rule, size cap"]
+  LLMSUM["LLM task class: summary<br/>2 to 4 sentences, impact, entities"]
+  LLMCLS["LLM task class: classify<br/>component, kind, CWE, keywords"]
+  ENRICH["report_enrichment<br/>model, prompt_version, input_hash, evidence"]
+  TEXTIDX["report_fts FTS5 BM25<br/>report_token: CVE, GHSA, CWE, paths, endpoints"]
+  EMB["LanceDB report_vectors,<br/>review_issue_vectors<br/>BAAI/bge-m3, revision pinned"]
+  HYBRID["hybrid search<br/>reciprocal rank fusion of FTS and vectors"]
+  NEWSET["new-report set<br/>state new or pending-program-review<br/>or triaged_at is null"]
+  CAND["duplicate_candidate<br/>top 20 retrieved, top 8 judged"]
+  JUDGE["LLM task class: duplicate_judge<br/>duplicate, related or distinct, with confidence"]
+  BRIEF["triage_brief<br/>component x scope x severity x kind<br/>one line per new report"]
+  DECIDE{"operator decision"}
+  APPLY["HackerOne writes, only with --yes<br/>state change, comment, severity"]
+  REVFILES["review files<br/>.review-work/**/*-security-audit.md"]
+  REVREG["review_run, review_issue<br/>Decisions, Issues table, issue sections"]
+  MATCH["matcher<br/>retrieval, then component, path and date gates"]
+  CJUDGE["LLM task class: compare_judge<br/>caught, partial, missed, not_reviewable<br/>plus why_code from a closed list"]
+  COMP["comparison, comparison_item, lesson<br/>recall and precision metrics"]
+  PROPOSAL["skill-change proposals<br/>hunter questions, rules, rubric notes<br/>proposed only, never applied by the tool"]
+  CORPUS["export corpus<br/>triaged and rewarded, sanitized<br/>and export known, titles only"]
+  PUBPLAN["publication record<br/>fix merged, release tag, advisory text, checklist"]
+  GHADV["GitHub repository advisory<br/>draft, published, CVE requested"]
+  H1LINK["HackerOne cross-links<br/>comment with advisory link, cve_ids, reference"]
+  VIEWS["web UI and CLI views<br/>categories, search, report page, compare page"]
+
+  H1API --> RAW
+  RAW --> NORM
+  NORM --> QUEUE
+  NORM --> RULES
+  QUEUE --> UNTRUSTED
+  RULES --> ENRICH
+  UNTRUSTED --> LLMSUM
+  UNTRUSTED --> LLMCLS
+  LLMSUM --> ENRICH
+  LLMCLS --> ENRICH
+  ENRICH --> TEXTIDX
+  ENRICH --> EMB
+  TEXTIDX --> HYBRID
+  EMB --> HYBRID
+  NORM --> NEWSET
+  NEWSET --> CAND
+  HYBRID --> CAND
+  CAND --> JUDGE
+  JUDGE --> BRIEF
+  BRIEF --> DECIDE
+  DECIDE -->|duplicate of report X| APPLY
+  DECIDE -->|unique, set severity and triage| APPLY
+  ENRICH --> CORPUS
+  CORPUS --> VIEWS
+  REVFILES --> REVREG
+  REVREG --> MATCH
+  HYBRID --> MATCH
+  MATCH --> CJUDGE
+  CJUDGE --> COMP
+  COMP --> PROPOSAL
+  COMP --> VIEWS
+  NORM --> PUBPLAN
+  PUBPLAN --> GHADV
+  GHADV --> H1LINK
+  H1LINK --> VIEWS
+```
 
 Order of one report's enrichment, each step recorded with its source:
 
@@ -141,7 +337,50 @@ The embedding document is a fixed template of the enriched fields plus the body 
 
 ### 6.4 Tracking and duplicate detection
 
-![Triage sequence](diagrams/sequence-triage.svg)
+```mermaid
+%% id: sequence-triage
+sequenceDiagram
+  autonumber
+  participant H1 as HackerOne API
+  participant RUN as h1b run
+  participant ENR as enrich stage
+  participant LLM as LLM, tasks summary, classify, duplicate_judge
+  participant SRCH as hybrid search
+  participant DB as bridge.sqlite
+  participant WEB as web UI and CLI
+  participant OP as Operator
+  participant WR as H1 writes
+
+  RUN->>H1: incremental activities since the watermark
+  H1-->>RUN: activity-bug-filed for report 4242
+  RUN->>H1: GET /v1/reports/4242
+  H1-->>RUN: report, state new, triaged_at null
+  RUN->>DB: upsert report 4242, add it to the new-report set
+  RUN->>ENR: enrich report 4242
+  ENR->>DB: taxonomy rules for scope and component candidates
+  ENR->>LLM: summary and classify, report text inside an untrusted block
+  LLM-->>ENR: JSON that passes the schema
+  ENR->>DB: report_enrichment for 4242
+  RUN->>SRCH: index report 4242, FTS, tokens, embedding
+  SRCH->>DB: report_fts and report_token to SQLite, the vector row to LanceDB
+  RUN->>SRCH: query with summary and entities of 4242, top 20
+  SRCH->>DB: reciprocal rank fusion over FTS and vectors
+  DB-->>SRCH: candidates 4101, 3988, 3770 and more
+  SRCH-->>RUN: top 8 after scope and component preference
+  RUN->>LLM: duplicate_judge for 4242 against each candidate
+  LLM-->>RUN: verdict, confidence, shared_root_cause
+  RUN->>DB: duplicate_candidate rows and triage_brief
+  RUN-->>OP: brief, 1 new report, component devshard, scope github.com/gonka-ai/gonka, duplicate of 4101 at 0.91
+  OP->>WEB: open report 4242 next to 4101
+  OP->>WEB: decide, duplicate of 4101 or unique
+  WEB->>DB: duplicate_candidate.decided
+  OP->>WEB: h1b triage apply with the yes flag
+  WEB->>WR: apply the recorded decisions
+  WR->>H1: POST /v1/reports/4242/state_changes, state duplicate, original_report_id 4101, message
+  H1-->>WR: 200, report state duplicate
+  WR->>DB: publish_action and audit_log rows
+  WR-->>OP: applied decisions table
+```
 
 - The new-report set: `state` in (`new`, `pending-program-review`) or `triaged_at IS NULL`, refreshed by the sync's safety-net query.
 - Candidates: a hybrid query with the new report's summary and entities returns `dedupe.candidates` (20) reports; the list is reordered so that candidates sharing the scope or the component come first and cut to `dedupe.judged` (8). Duplicates that HackerOne already closed are replaced by their originals through `report.duplicate_of`, so the known set is the canonical reports, open and closed.
@@ -162,13 +401,100 @@ The embedding document is a fixed template of the enriched fields plus the body 
 
 ### 6.7 Compare with the review skill
 
-![Compare sequence](diagrams/sequence-compare.svg)
+```mermaid
+%% id: sequence-compare
+sequenceDiagram
+  autonumber
+  participant OP as Operator
+  participant CLI as h1b compare
+  participant FS as .review-work review files
+  participant PARSER as review-file parser
+  participant DB as bridge.sqlite
+  participant SRCH as hybrid search
+  participant LLM as LLM, task compare_judge
+  participant OUT as compare/{id}.md and lessons
+
+  OP->>CLI: h1b compare register-reviews
+  CLI->>FS: scan every security-audit and design review markdown
+  FS-->>PARSER: review markdown
+  PARSER->>PARSER: header with PR, head sha and date, Decisions, Issues table, issue sections
+  PARSER->>DB: review_run and review_issue rows, idempotent by path and sha
+  OP->>CLI: h1b compare run, reports new-since 2026-11-01, component devshard
+  CLI->>DB: select HackerOne reports in the window and component
+  CLI->>DB: select review runs that cover the component and predate the fix
+  loop each report
+    CLI->>SRCH: query with summary, entities and code paths, top 20
+    SRCH-->>CLI: candidate review issues
+    CLI->>CLI: gates on component overlap, path overlap and run date
+    CLI->>LLM: compare_judge for the report against at most 10 issues
+    LLM-->>CLI: verdict, why_code, confidence, evidence
+    CLI->>DB: comparison_item rows
+  end
+  CLI->>CLI: metrics, recall by component, kind, severity and bounty
+  CLI->>CLI: lessons, each why_code mapped to a proposed question, rule or rubric note
+  CLI->>DB: lesson rows with status proposed
+  CLI->>OUT: comparison report markdown
+  CLI-->>OP: path, caught, partial, missed and not_reviewable counts
+  OP->>CLI: h1b compare lessons export for the comparison id
+  CLI-->>OP: proposals.md for the skill-change plan, never applied by the tool
+```
 
 Operator-invoked only. `h1b compare register-reviews` scans `compare.review_roots` (`.review-work`) for review files, parses the header (PR, head sha, date, skill and version), the `Decisions` section and the `Issues` table with its issue sections, and registers `review_run` and `review_issue` rows. `h1b compare run --reports <selection>` selects the HackerOne reports, retrieves candidate review issues per report, applies the component, path and date gates, asks the `compare_judge` task for at most `compare.judged` (10) pairs, and writes `comparison_item` rows, the metrics, the lessons and `compare/<id>.md`. The verdict list, the closed why-not list, the gates and the lesson-to-skill mapping are in [compare.md](compare.md). `h1b compare lessons export <id>` writes `proposals.md`, the input of a skill-change plan; the tool never edits a skill.
 
 ### 6.8 Publishing
 
-![Publish sequence](diagrams/sequence-publish.svg)
+```mermaid
+%% id: sequence-publish
+sequenceDiagram
+  autonumber
+  participant OP as Operator
+  participant CLI as h1b publish
+  participant GH as GitHub REST API
+  participant DB as bridge.sqlite
+  participant TPL as advisory and comment templates
+  participant H1 as HackerOne API
+  participant H1W as HackerOne writes, 25 per 20 seconds
+
+  OP->>CLI: h1b publish plan for report 4101
+  CLI->>GH: GET /repos/gonka-ai/gonka/pulls/{fix_pr}, merged sha
+  CLI->>GH: GET /repos/gonka-ai/gonka/tags and /releases, then compare base tag to fix sha
+  CLI->>DB: report 4101, enrichment, linked review issue, existing publications
+  CLI-->>OP: checklist with gates, fix merged, release tagged, text reviewed, plus dry-run request bodies
+
+  opt the finding is not on HackerOne yet, import
+    OP->>CLI: h1b publish import-h1 for the review issue, yes flag
+    CLI->>H1: GET /v1/programs/{handle}/weaknesses, CWE to weakness_id
+    CLI->>H1W: POST /v1/reports/attachments, proof-of-concept files
+    CLI->>H1W: POST /v1/reports with team_handle, title, vulnerability_information, impact, severity_rating, weakness_id, structured_scope_id, source
+    H1W-->>CLI: report id 4242
+    CLI->>DB: finding_link from review issue to 4242, publish_action, audit_log
+  end
+
+  OP->>CLI: h1b publish draft-advisory for report 4101, yes flag
+  CLI->>TPL: summary with prefix H1 4101, description with the report link and credits
+  CLI->>GH: POST /repos/gonka-ai/gonka/security-advisories with summary, description, severity, cwe_ids, vulnerabilities
+  GH-->>CLI: 201 with ghsa_id
+  CLI->>DB: publication.ghsa_id, publish_action
+
+  OP->>CLI: h1b publish comment for report 4101, yes flag
+  CLI->>H1: GET /v1/reports/4101, look for the bridge marker in existing activities
+  CLI->>H1W: POST /v1/reports/4101/activities, message with the advisory link, internal false
+  H1W-->>CLI: 200 activity
+  CLI->>DB: publish_action, idempotent by request hash
+
+  OP->>CLI: h1b publish advisory for report 4101, yes flag
+  CLI->>GH: PATCH /repos/gonka-ai/gonka/security-advisories/{ghsa_id}, state published
+  CLI->>GH: POST /repos/gonka-ai/gonka/security-advisories/{ghsa_id}/cve
+  GH-->>CLI: 202 accepted
+  loop poll every sync run until cve_id is set
+    CLI->>GH: GET /repos/gonka-ai/gonka/security-advisories/{ghsa_id}
+    GH-->>CLI: cve_id or null
+  end
+  CLI->>H1W: PUT /v1/reports/4101/cves with the CVE id
+  CLI->>H1W: POST /v1/reports/4101/issue_tracker_reference_id with the GHSA id, best effort
+  CLI->>DB: publication.state published, audit_log
+  CLI-->>OP: status table, optional disclosure request still open
+```
 
 Every write goes through `publish/actions.py`: dry-run by default, `--yes` to execute, one `publish_action` row per request, and a marker search before any comment so a re-run never posts twice. The record `publication` moves through `planned`, `imported` (only for a finding that was not on HackerOne), `drafted`, `commented`, `published`, `cve_requested`, `cve_assigned`, `disclosed`, `done`. The gates (fix merged, release tagged, text reviewed), the advisory and comment templates, the GitHub endpoints and the answer to "can a GitHub advisory be published through the API" (yes, see [publishing.md](publishing.md) §2) are in the runbook.
 
@@ -273,4 +599,4 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 | [compare.md](compare.md) | The comparison method: parser contract, gates, judge contract, the why-not list, lessons |
 | [../config.example.toml](../config.example.toml) | Every configuration key with its default |
 | [../taxonomy.example.toml](../taxonomy.example.toml) | Components, kinds, why-not codes and their targets, seeded for gonka |
-| [diagrams/](diagrams/) | Sources (`.mmd`) and rendered SVG and PNG of the architecture, the dataflow and the four sequences |
+| [diagrams/](diagrams/) | The rendered SVG and PNG exports of the architecture, the dataflow and the four sequences; their Mermaid sources live inline in this document |

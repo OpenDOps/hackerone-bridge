@@ -14,18 +14,20 @@ Status: design (2026-12-28). Nothing under `src/` exists yet; the documents here
 | [`docs/embeddings.md`](docs/embeddings.md) | How embeddings are computed and indexed: document templates, `BAAI/bge-m3`, the LanceDB layout, the cache and the retrieval eval |
 | [`docs/publishing.md`](docs/publishing.md) | The publication runbook: gates, templates, the two-way link, idempotency, approvals |
 | [`docs/compare.md`](docs/compare.md) | The comparison with the review skill: parser contract, gates, judge contract, the why-not list, lessons |
-| [`docs/diagrams/`](docs/diagrams/) | Architecture, dataflow and four sequence diagrams, as Mermaid sources with rendered SVG and PNG |
+| [`docs/diagrams/`](docs/diagrams/) | Rendered SVG and PNG exports of the diagrams, whose Mermaid sources live inline in [`docs/design.md`](docs/design.md) |
 | [`config.example.toml`](config.example.toml) | Every configuration key with its default |
 | [`taxonomy.example.toml`](taxonomy.example.toml) | Components, kinds, CWE seeds and the why-not list, seeded for gonka |
 | [`AGENTS.md`](AGENTS.md) | The rules and gates of this directory for agents and engineers |
 
 ## Diagrams
 
+The Mermaid sources live inline in [`docs/design.md`](docs/design.md) as fenced `mermaid` blocks — VS Code (Mermaid preview) and GitHub render them in place. `scripts/render-diagrams.sh` exports every block to this directory as SVG and PNG:
+
 - [Architecture](docs/diagrams/architecture.svg): the five layers and every component.
 - [Dataflow](docs/diagrams/dataflow.svg): from the HackerOne API to the indexes, the brief, the comparison and the publication, with every LLM task class.
 - [Sync sequence](docs/diagrams/sequence-sync.svg), [triage sequence](docs/diagrams/sequence-triage.svg), [compare sequence](docs/diagrams/sequence-compare.svg), [publish sequence](docs/diagrams/sequence-publish.svg).
 
-Each has a `.png` beside the `.svg`. `scripts/render-diagrams.sh` regenerates them from the `.mmd` sources.
+Each has a `.png` beside the `.svg`.
 
 ## Quick start (what the implementation MUST satisfy)
 

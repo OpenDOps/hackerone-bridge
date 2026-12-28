@@ -45,7 +45,7 @@ Run the touched modules while iterating and the whole component once at the end;
 - `mypy src`
 - `pytest -q`
 
-Diagrams: after a change to a `.mmd` file under `docs/diagrams/`, run `scripts/render-diagrams.sh` and commit the `.svg` and `.png` beside the source; a diagram MUST show every pipeline stage, every LLM task class and every external call explicitly, never a summary box that hides one.
+Diagrams: the Mermaid sources live as fenced `mermaid` blocks in `docs/design.md`, each opening with `%% id: <name>`; after a change to a block, run `scripts/render-diagrams.sh` and commit the regenerated `.svg` and `.png` under `docs/diagrams/`; a diagram MUST show every pipeline stage, every LLM task class and every external call explicitly, never a summary box that hides one.
 
 ## Docs
 

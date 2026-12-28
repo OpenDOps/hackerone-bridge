@@ -34,6 +34,17 @@ class LlmResponse:
     latency_ms: int
 
 
+def _strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """A copy of the schema that satisfies the providers' strict JSON-schema mode: every property is required."""
+    strict = dict(schema)
+    properties = strict.get("properties", {})
+    if properties:
+        existing = strict.get("required", [])
+        if isinstance(existing, list):
+            strict["required"] = list(dict.fromkeys([*existing, *properties]))
+    return strict
+
+
 class LlmClient:
     def __init__(
         self,
@@ -79,7 +90,11 @@ class LlmClient:
         response_format: dict[str, Any] = (
             {
                 "type": "json_schema",
-                "json_schema": {"name": str(schema.get("title", "response")), "strict": True, "schema": schema},
+                "json_schema": {
+                    "name": str(schema.get("title", "response")),
+                    "strict": True,
+                    "schema": _strict_schema(schema),
+                },
             }
             if self.schema_mode == "json_schema"
             else {"type": "json_object"}

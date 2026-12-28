@@ -1,14 +1,17 @@
 """The ``h1b`` command line.
 
-M0 shipped ``auth``, ``config validate`` and ``doctor``; step 2 adds ``sync`` (scopes and the full
-report listing). The enrich, index, search, brief, triage, compare, publish, export and serve
-groups register here as their milestones land (docs/overview-plan.md).
+M0 shipped ``auth``, ``config validate`` and ``doctor``. Step 2 added ``sync`` (scopes and the full
+report listing); step 3 adds ``sync-incremental`` and ``enrich``. The index, search, brief, triage,
+compare, publish, export and serve groups register here as their milestones land
+(docs/overview-plan.md).
 """
 
 from __future__ import annotations
 
+import os
 import platform
 import sqlite3
+from pathlib import Path
 from typing import Annotated, Any
 
 import orjson
@@ -20,11 +23,20 @@ from h1bridge import __version__
 from h1bridge.audit.log import AuditLog
 from h1bridge.config import Config, ConfigError, config_path, data_dir, load_config
 from h1bridge.doctor import Check, run_doctor
+from h1bridge.enrich.classify import EnrichFlagged
+from h1bridge.enrich.promptloader import EnrichError
+from h1bridge.enrich.summarizer import EnrichStats, enrich_report
 from h1bridge.h1 import auth as h1_auth
 from h1bridge.h1.client import H1Client
-from h1bridge.store import repository
+from h1bridge.llm.cost import TokenBudget
+from h1bridge.llm.provider import LlmClient, LlmError
+from h1bridge.llm.routing import RoutingError, resolve
+from h1bridge.store import jobs, rawstore, repository
+from h1bridge.sync import details as details_sync
 from h1bridge.sync import full as full_sync
+from h1bridge.sync import incremental as incremental_sync
 from h1bridge.sync import scopes as scopes_sync
+from h1bridge.taxonomy import load_taxonomy
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -69,6 +81,13 @@ def _load_config(config_file: str | None) -> Config:
     except ConfigError as error:
         error_console.print(f"[red]config error:[/red] {error}")
         raise typer.Exit(code=EXIT_DEPENDENCY) from None
+
+
+def _taxonomy_path(config_file: str | None) -> Path:
+    """The operator's taxonomy.toml, beside the configuration file or in the working directory."""
+    base = config_path(config_file)
+    directory = base.parent if base is not None else Path.cwd()
+    return directory / "taxonomy.toml"
 
 
 @auth_app.command("login")
@@ -246,6 +265,9 @@ def sync(
         else:
             full_stats = full_sync.sync_full(client, conn, config.program.handle)
             listing_note = "listing complete"
+        if incremental_sync.get_watermark(conn) is None:
+            # The first full listing starts the incremental feed: activities after this moment are new.
+            incremental_sync.set_watermark(conn, repository.utc_now())
     finally:
         client.close()
         conn.close()
@@ -276,6 +298,150 @@ def sync(
     table.add_row("reports fetched", str(full_stats.fetched))
     table.add_row("reports new", str(full_stats.new))
     table.add_row("reports changed", str(full_stats.changed))
+    console.print(table)
+
+
+@app.command("sync-incremental")
+def sync_incremental(config_file: ConfigOption = None, as_json: JsonOption = False) -> None:
+    """Sync the incremental activity feed and refetch every affected report."""
+    config = _load_config(config_file)
+    client = _h1_client(config, _h1_credentials(config))
+    conn = _connect(config)
+    audit = _audit(config)
+    raw = rawstore.RawStore(data_dir(config))
+    queue = jobs.JobQueue(conn)
+    try:
+        feed_stats = incremental_sync.sync_incremental(
+            client, conn, config.program.handle, overlap_seconds=config.h1.activity_overlap_seconds
+        )
+        detail_stats = None
+        if feed_stats.affected_report_ids:
+            detail_stats = details_sync.fetch_details(
+                client,
+                conn,
+                raw,
+                queue,
+                sorted(feed_stats.affected_report_ids),
+                concurrency=config.h1.concurrency,
+            )
+        audit.log(
+            "operator",
+            "sync incremental",
+            target=config.program.handle,
+            activities=feed_stats.activities,
+            affected=len(feed_stats.affected_report_ids),
+        )
+    finally:
+        client.close()
+        conn.close()
+    if as_json:
+        print(
+            orjson.dumps(
+                {
+                    "feed": feed_stats.__dict__,
+                    "details": detail_stats.__dict__ if detail_stats else None,
+                },
+                option=orjson.OPT_INDENT_2,
+            ).decode()
+        )
+        return
+    table = Table(title="h1b sync-incremental")
+    table.add_column("part")
+    table.add_column("count")
+    table.add_row("activities stored", str(feed_stats.activities))
+    table.add_row("affected reports", str(len(feed_stats.affected_report_ids)))
+    table.add_row("new reports", str(len(feed_stats.new_report_ids)))
+    if detail_stats is not None:
+        table.add_row("details fetched", str(detail_stats.fetched))
+        table.add_row("details missing", str(detail_stats.missing))
+        table.add_row("jobs enqueued", str(detail_stats.jobs_enqueued))
+    console.print(table)
+
+
+@app.command()
+def enrich(
+    config_file: ConfigOption = None,
+    report_id: Annotated[
+        str | None, typer.Option("--report", help="Enrich this report only (default: every queued enrich job).")
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Run the enrichment stage for one report or every queued enrich job."""
+    config = _load_config(config_file)
+    conn = _connect(config)
+    taxonomy = load_taxonomy(_taxonomy_path(config_file))
+    budget = TokenBudget(conn, daily_budget=config.llm.daily_token_budget)
+    queue = jobs.JobQueue(conn)
+
+    def llm_for_task(task: str) -> LlmClient:
+        model = resolve(config, task)
+        key = os.environ.get(model.api_key_env, "") if model.api_key_env else ""
+        if not key:
+            error_console.print(f"[red]missing key:[/red] {model.api_key_env or '(none)'} for {model.name}")
+            raise typer.Exit(code=EXIT_DEPENDENCY)
+        return LlmClient(
+            base_url=model.base_url,
+            api_key=key,
+            model=model.model,
+            timeout_seconds=config.llm.request_timeout_seconds,
+            max_retries=config.llm.max_retries,
+            version=__version__,
+        )
+
+    def mark_needs_operator(job_id: int | None, error: str) -> None:
+        if job_id is None:
+            return
+        with repository.transaction(conn):
+            conn.execute(
+                "UPDATE job SET state = ?, last_error = ? WHERE id = ?",
+                (jobs.JOB_NEEDS_OPERATOR, error, job_id),
+            )
+
+    if report_id:
+        targets = [report_id]
+    else:
+        targets = [
+            str(row["key"])
+            for row in conn.execute("SELECT key FROM job WHERE kind = 'enrich' AND state = 'pending' ORDER BY id")
+        ]
+    results: list[dict[str, Any]] = []
+    for target in targets:
+        job_id: int | None = None
+        if not report_id:
+            claimed = queue.claim(["enrich"])
+            job_id = claimed.id if claimed is not None else None
+        try:
+            stats: EnrichStats = enrich_report(conn, llm_for_task, taxonomy, budget, target)
+        except EnrichFlagged as error:
+            mark_needs_operator(job_id, f"flagged: {error}")
+            results.append({"report": target, "state": "needs_operator", "detail": str(error)})
+            continue
+        except EnrichError as error:
+            mark_needs_operator(job_id, f"enrich error: {error}")
+            results.append({"report": target, "state": "failed", "detail": str(error)})
+            continue
+        except (LlmError, RoutingError) as error:
+            mark_needs_operator(job_id, f"{type(error).__name__}: {error}")
+            results.append({"report": target, "state": "failed", "detail": str(error)})
+            continue
+        if job_id is not None:
+            queue.complete(job_id)
+        results.append(
+            {
+                "report": target,
+                "state": "skipped" if stats.skipped else "enriched",
+                "detail": stats.component_source,
+            }
+        )
+    if as_json:
+        print(orjson.dumps(results, option=orjson.OPT_INDENT_2).decode())
+        return
+    table = Table(title="h1b enrich")
+    table.add_column("report")
+    table.add_column("state")
+    table.add_column("component source / detail")
+    for item in results:
+        table.add_row(str(item["report"]), str(item["state"]), str(item["detail"]))
     console.print(table)
 
 

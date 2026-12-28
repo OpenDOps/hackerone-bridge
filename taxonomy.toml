@@ -35,7 +35,7 @@ repository_scope_asset = "github.com/gonka-ai/gonka"
 id = "inference-chain"
 title = "Chain (inference-chain)"
 rules = [
-  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/**/inference-chain/**" },
+  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/inference-chain/**" },
   { kind = "path_prefix", value = "inference-chain/" },
   { kind = "regex", value = "(?i)\\bx/inference/|\\binferenced\\b|cosmos sdk|\\bwasmd\\b|cometbft|gentx|upgrade handler|begin ?block|end ?block" },
 ]
@@ -44,7 +44,7 @@ rules = [
 id = "decentralized-api"
 title = "API node (decentralized-api)"
 rules = [
-  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/**/decentralized-api/**" },
+  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/decentralized-api/**" },
   { kind = "path_prefix", value = "decentralized-api/" },
   { kind = "regex", value = "(?i)\\bdapi\\b|api node|/v1/participants|/v1/identity|/v1/governance/pricing|GET /versions|chain oracle" },
 ]
@@ -53,7 +53,7 @@ rules = [
 id = "devshard"
 title = "Devshard host and sessions (devshard)"
 rules = [
-  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/**/devshard/**" },
+  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/devshard/**" },
   { kind = "path_prefix", value = "devshard/" },
   { kind = "regex", value = "(?i)\\bdevshard|escrow|MsgCreateDevshardEscrow|MsgSettleDevshardEscrow|VerifyDevshardSettlement|host events|session|signed diff" },
 ]

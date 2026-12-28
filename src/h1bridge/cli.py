@@ -1,13 +1,14 @@
 """The ``h1b`` command line.
 
-M0 ships ``auth``, ``config validate`` and ``doctor``. The sync, enrich, index, search, brief,
-triage, compare, publish, export and serve groups register here as their milestones land
-(docs/overview-plan.md).
+M0 shipped ``auth``, ``config validate`` and ``doctor``; step 2 adds ``sync`` (scopes and the full
+report listing). The enrich, index, search, brief, triage, compare, publish, export and serve
+groups register here as their milestones land (docs/overview-plan.md).
 """
 
 from __future__ import annotations
 
 import platform
+import sqlite3
 from typing import Annotated, Any
 
 import orjson
@@ -16,9 +17,14 @@ from rich.console import Console
 from rich.table import Table
 
 from h1bridge import __version__
-from h1bridge.config import Config, ConfigError, config_path, load_config
+from h1bridge.audit.log import AuditLog
+from h1bridge.config import Config, ConfigError, config_path, data_dir, load_config
 from h1bridge.doctor import Check, run_doctor
 from h1bridge.h1 import auth as h1_auth
+from h1bridge.h1.client import H1Client
+from h1bridge.store import repository
+from h1bridge.sync import full as full_sync
+from h1bridge.sync import scopes as scopes_sync
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -34,7 +40,6 @@ auth_app = typer.Typer(help="Store and inspect the HackerOne API credentials.", 
 config_app = typer.Typer(help="Validate and inspect config.toml.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
-
 console = Console()
 error_console = Console(stderr=True)
 
@@ -175,6 +180,103 @@ def doctor(
         console.print(table)
     if any(check.failed for check in checks):
         raise typer.Exit(code=EXIT_DEPENDENCY)
+
+
+def _connect(config: Config) -> sqlite3.Connection:
+    return repository.connect(data_dir(config) / "bridge.sqlite", migrations_dir=repository.default_migrations_dir())
+
+
+def _audit(config: Config) -> AuditLog:
+    return AuditLog(data_dir(config) / "log" / "audit.jsonl")
+
+
+def _h1_credentials(config: Config) -> h1_auth.H1Credentials:
+    credentials = h1_auth.load_credentials(
+        identifier_env=config.h1.api_identifier_env,
+        token_env=config.h1.api_token_env,
+        keychain_service=config.h1.keychain_service,
+    )
+    if credentials is None:
+        error_console.print(
+            f"[red]no HackerOne credentials:[/red] set {config.h1.api_identifier_env} and "
+            f"{config.h1.api_token_env}, or run h1b auth login"
+        )
+        raise typer.Exit(code=EXIT_DEPENDENCY)
+    return credentials
+
+
+def _h1_client(config: Config, credentials: h1_auth.H1Credentials) -> H1Client:
+    return H1Client(
+        base_url=config.h1.base_url,
+        identifier=credentials.identifier,
+        token=credentials.token,
+        read_per_minute=config.h1.read_requests_per_minute,
+        write_per_20_seconds=config.h1.write_requests_per_20_seconds,
+        page_size=config.h1.page_size,
+        max_retries=config.llm.max_retries,
+        version=__version__,
+    )
+
+
+@app.command()
+def sync(
+    config_file: ConfigOption = None,
+    full: Annotated[
+        bool,
+        typer.Option(
+            "--full",
+            help=(
+                "Run the full listing even when reports_full_done_at is set (the incremental sync lands in M1 step 3)."
+            ),
+        ),
+    ] = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Sync the program, its structured scopes, its weaknesses and the report list."""
+    config = _load_config(config_file)
+    client = _h1_client(config, _h1_credentials(config))
+    conn = _connect(config)
+    audit = _audit(config)
+    try:
+        scope_stats = scopes_sync.sync_all(client, conn, config.program.handle)
+        done = conn.execute("SELECT value FROM sync_state WHERE key = 'reports_full_done_at'").fetchone()
+        if done and not full:
+            full_stats = full_sync.FullSyncStats()
+            listing_note = "listing skipped; reports_full_done_at is set (pass --full to force)"
+        else:
+            full_stats = full_sync.sync_full(client, conn, config.program.handle)
+            listing_note = "listing complete"
+    finally:
+        client.close()
+        conn.close()
+    audit.log(
+        "operator",
+        "sync full",
+        target=config.program.handle,
+        scopes=scope_stats.scopes,
+        weaknesses=scope_stats.weaknesses,
+        fetched=full_stats.fetched,
+        new=full_stats.new,
+        changed=full_stats.changed,
+    )
+    if as_json:
+        print(
+            orjson.dumps(
+                {"scopes": scope_stats.__dict__, "reports": full_stats.__dict__, "note": listing_note},
+                option=orjson.OPT_INDENT_2,
+            ).decode()
+        )
+        return
+    table = Table(title=f"h1b sync ({listing_note})")
+    table.add_column("part")
+    table.add_column("count")
+    table.add_row("programs", str(scope_stats.programs))
+    table.add_row("structured scopes", str(scope_stats.scopes))
+    table.add_row("weaknesses", str(scope_stats.weaknesses))
+    table.add_row("reports fetched", str(full_stats.fetched))
+    table.add_row("reports new", str(full_stats.new))
+    table.add_row("reports changed", str(full_stats.changed))
+    console.print(table)
 
 
 def main() -> None:

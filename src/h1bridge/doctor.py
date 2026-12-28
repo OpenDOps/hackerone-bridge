@@ -118,10 +118,6 @@ def _taxonomy(config_file_path: Path, checks: list[Check]) -> Taxonomy | None:
     return taxonomy
 
 
-def _migrations_dir() -> Path:
-    return Path(__file__).resolve().parent / "store" / "migrations"
-
-
 def _storage(config: Config, checks: list[Check]) -> Path | None:
     storage = data_dir(config)
     try:
@@ -129,7 +125,7 @@ def _storage(config: Config, checks: list[Check]) -> Path | None:
         probe = storage / "doctor-write-probe"
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
-        conn = repository.connect(storage / "bridge.sqlite", migrations_dir=_migrations_dir())
+        conn = repository.connect(storage / "bridge.sqlite", migrations_dir=repository.default_migrations_dir())
         fts = repository.fts5_available(conn)
         conn.close()
     except (OSError, repository.StoreError) as error:

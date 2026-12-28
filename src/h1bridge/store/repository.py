@@ -11,6 +11,11 @@ from pathlib import Path
 MIGRATIONS_GLOB = "V*.sql"
 
 
+def default_migrations_dir() -> Path:
+    """The packaged migrations directory of this module."""
+    return Path(__file__).resolve().parent / "migrations"
+
+
 class StoreError(Exception):
     """The local store failed to open or migrate."""
 

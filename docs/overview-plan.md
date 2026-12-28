@@ -176,7 +176,7 @@ The Status column is the progress tracker: it updates at every milestone boundar
 | Step | Milestones | Lane A (ingest, store) | Lane B (intelligence) | Lane C (integration, publish) | Status |
 | --- | --- | --- | --- | --- | --- |
 | 1 | M0 | schema, repository, jobs, rawstore | config and taxonomy loaders | cli, doctor, auth, audit | done 2026-12-28 (`d6ad7da`); M0's done-when closes with the operator's `h1b auth login` |
-| 2 | M1 + M2 + M5 | full sync, raw archive end-to-end | llm stack, wrapper, prompts | releases and gates | pending |
+| 2 | M1 + M2 + M5 | full sync, raw archive end-to-end | llm stack, wrapper, prompts | releases and gates | code complete 2026-12-28; raw-archive end-to-end lands with the detail worker in step 3 |
 | 3 | M1 + M2 + M5 | detail worker, incremental sync | rules, classify, summarizer | templates, write path | pending |
 | 4 | M1 + M2 | attachments, FTS, read commands — M1 exit smoke | brief and known export — needs reports from step 3 | import-h1 | pending |
 | 5 | M1 + M3 + M5 | integration: M1 done-when checklist | embedder, LanceDB, indexer | advisory flow (operator approved) | pending |

@@ -58,7 +58,7 @@ One `publication` row per HackerOne report, moved by these commands:
 | Gate | Question | How `publish/gates.py` answers it |
 | --- | --- | --- |
 | `fix_merged` | Is the fix on the default branch? | `GET /repos/{owner}/{repo}/pulls/{n}` has `merged_at`; or `GET .../commits/{sha}` is reachable from the default branch (`compare/{default}...{sha}` is `behind` or `identical`) |
-| `release_tagged` | Does a release contain the fix? | For every tag: `GET .../compare/{tag}...{sha}` is `ahead` or `identical` for at least one; the oldest such tag is the patched version, the one before it bounds the vulnerable range |
+| `release_tagged` | Does a release contain the fix? | For every tag: `GET .../compare/{tag}...{sha}` is `behind` or `identical` for at least one — the head (the fix sha) is behind the base (the tag) exactly when the tag contains it; the oldest such tag is the patched version, the one before it bounds the vulnerable range |
 | `text_reviewed` | Did a person read the advisory text? | `h1b publish review --report <id>` prints the rendered text and records the operator and the text hash in `audit_log` |
 
 `h1b publish advisory` refuses while a gate is open; `--override-gate <name>` passes one gate and writes the override with the reason (`--reason`) to `audit_log`. The web UI shows the three gates on `/publish/{id}`.

@@ -9,7 +9,7 @@ flowchart LR
     H1["HackerOne API v1<br/>program (organization) token"]
     GH["GitHub REST API<br/>repository security advisories, PRs, tags, releases"]
     LLM["LLM endpoints<br/>OpenAI-compatible chat completions"]
-    EMB["Embedding endpoint<br/>hosted /embeddings or local sentence-transformers"]
+    EMB["Local embedder<br/>BAAI/bge-m3 via sentence-transformers<br/>hosted /embeddings as opt-in"]
     REV["Review files<br/>.review-work/** review markdown"]
   end
 
@@ -31,7 +31,8 @@ flowchart LR
   end
 
   subgraph DATA["Data directory, outside the repository"]
-    DB[("bridge.sqlite<br/>tables + FTS5 + sqlite-vec")]
+    DB[("bridge.sqlite<br/>records + FTS5")]
+    LD[("lancedb/<br/>report_vectors, review_issue_vectors")]
     RAW[("raw/report/id/ts.json.zst<br/>content-addressed, immutable")]
     ATT[("attachments/<br/>quarantined, sha256, size-capped")]
     OUT[("compare/, exports/, log/<br/>markdown, JSONL, audit log")]
@@ -58,6 +59,7 @@ flowchart LR
   S6 --> LLMC
   S6 --> REV
   S3 --> EMB
+  EMB --> LD
   LLMC --> LLM
   S1 --> RAW
   RAW --> DB

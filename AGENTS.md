@@ -6,7 +6,7 @@ Rules use MUST, SHOULD and MAY as RFC 2119 defines them.
 
 ## What this tool is
 
-- Python 3.12 or newer, managed by uv, with every dependency pinned in `uv.lock`. The store is one SQLite file with FTS5 and sqlite-vec; there is no server and no daemon.
+- Python 3.12 or newer, managed by uv, with every dependency pinned in `uv.lock`. Records live in one SQLite file with FTS5; vectors live in a LanceDB directory beside it; both sit under the data directory, outside any repository. There is no server and no daemon.
 - It holds confidential vulnerability reports. Everything that touches report text, attachments or tokens follows the Data rules below.
 
 ## Data rules

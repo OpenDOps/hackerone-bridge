@@ -33,7 +33,7 @@ Every component `hackerone-bridge` needs, with its responsibility, inputs, outpu
 | `src/h1bridge/store/repository.py` | The connection (WAL, foreign keys, busy timeout), the unit of work, the upserts of every table, the selection queries the services use | Rows | Rows | schema | M0 |
 | `src/h1bridge/store/jobs.py` | The queue: claim a `pending` job in one transaction, heartbeat, `done`, `failed` after `attempts`, `needs_operator` | `job` rows | Claimed jobs | `repository.py` | M0 |
 | `src/h1bridge/store/fts.py` | The FTS5 table, the identifier splitter for `report_token`, the BM25 query | Text | Ranked report ids | `repository.py` | M1 |
-| `src/h1bridge/store/vectors.py` | Loads the `sqlite-vec` extension, creates the `vec0` table per embedding model, upserts and queries by cosine distance | Vectors | Ranked report ids | `sqlite-vec` (PyPI package, pinned) | M3 |
+| `src/h1bridge/store/vectors.py` | Opens the LanceDB directory, creates the `report_vectors` and `review_issue_vectors` tables (one row per document and embedding model, with `component`, `kind`, `state`, `model` as pre-filter columns), creates the ANN index past roughly 10,000 rows, upserts and queries with `where()` filters | Vectors, filters | Ranked document ids | `lancedb`, `pyarrow` (pinned) | M3 |
 | `src/h1bridge/store/rawstore.py` | Writes and reads the zstd raw archive, computes the content hash, applies the retention rule | Report payloads | `raw/report/<id>/<fetched_at>.json.zst` | `zstandard` | M1 |
 
 ## 4. Pipeline stages
@@ -51,14 +51,14 @@ Every component `hackerone-bridge` needs, with its responsibility, inputs, outpu
 | `src/h1bridge/enrich/summarizer.py` | Writes `summary_short`, `impact_summary`, `entities` and `keywords` | The untrusted-wrapped text | `report_enrichment` fields with `model`, `prompt_version`, `input_hash` | `llm/`, `injection.py`, `schemas.py` | M2 |
 | `src/h1bridge/enrich/injection.py` | The untrusted-text wrapper, the size cap, the instruction-like output filter | Text | A wrapped prompt, a flag | none | M2 |
 | `src/h1bridge/enrich/prompts/v<n>/*.md`, `enrich/schemas.py` | The versioned prompt templates of the five task classes and the pydantic models their outputs must pass | — | — | `pydantic` | M2–M5 |
-| `src/h1bridge/index/embeddings.py` | The embedder: the hosted `openai-embeddings` model row or `sentence-transformers` with `embeddings.local_model`; the model name and digest go into every vector row | Text batches | Vectors | config | M3 |
-| `src/h1bridge/index/indexer.py` | Writes `report_fts`, `report_token` and `report_embedding` for a report; `h1b index --reindex --model <name>` rebuilds one embedding model | `report`, `report_enrichment`, `report_body` | Index rows | `fts.py`, `vectors.py`, `embeddings.py` | M3 |
+| `src/h1bridge/index/embeddings.py` | The embedder: `BAAI/bge-m3` through sentence-transformers on MPS or CPU by default (`embeddings.model`, `embeddings.revision` pinned), a hosted `openai-embeddings` model row as the opt-in; document and query instruction modes; writes `embedding_cache`; records model, revision and input hash with every vector | Text batches, instruction modes | Vectors with provenance | `sentence-transformers`, `torch` (extra `local-embeddings`), config | M3 |
+| `src/h1bridge/index/indexer.py` | Writes `report_fts`, `report_token` and the LanceDB vector rows for a report; `h1b index --reindex --model <name>` rebuilds one embedding model from `embedding_cache` | `report`, `report_enrichment`, `report_body` | Index rows | `fts.py`, `vectors.py`, `embeddings.py` | M3 |
 | `src/h1bridge/triage/newset.py` | Computes the new-report set and keeps it after every sync | `report` rows | The set of untriaged ids | store | M3 |
 | `src/h1bridge/triage/duplicates.py` | Retrieves the candidates, prefers the same scope or component, cuts to `dedupe.judged`, asks the `duplicate_judge` task, writes `duplicate_candidate` rows | The new report, `search/hybrid.py`, `llm/` | Candidates with verdicts | search, llm | M3 |
 | `src/h1bridge/triage/decisions.py` | Records `duplicate_candidate.decided` and `triage_decisions` for unique reports; applies the decisions through `publish/actions.py` when the yes flag is given | Operator decisions | `audit_log`, HackerOne writes | `publish/actions.py` | M3 |
 | `src/h1bridge/triage/brief.py` | Builds `triage_brief` and its items, renders markdown and JSON, posts to the optional webhook | The new-report set, the candidates | `exports/brief/<ts>.md`, the webhook post | store | M2 |
 | `src/h1bridge/compare/review_source.py` | Parses a review file: the title line (repository, PR, title), the header fields (head sha, date, skill, version), `## Decisions` (`### D<n>. <title>`), the `## Issues` table and the `### <id>. <title>` sections with their `**Where:**`, `**Flow.**`, `**Severity:**`, `**Role:**`, `**When:**`, `**Status:**` paragraphs; later a second source adapter for the review store | Review markdown | `review_run`, `review_issue` rows | store | M4 |
-| `src/h1bridge/compare/registry.py` | Scans `compare.review_roots`, hashes each file, registers new or changed runs idempotently | The roots | Registered runs | `review_source.py` | M4 |
+| `src/h1bridge/compare/registry.py` | Scans `compare.review_roots`, hashes each file, registers new or changed runs idempotently, and indexes their issues (`review_issue_fts` in SQLite, `review_issue_vectors` in LanceDB) | The roots | Registered and indexed runs | `review_source.py` | M4 |
 | `src/h1bridge/compare/matcher.py` | Per report: candidate review issues by hybrid retrieval, then the component, path and date gates | The report, the registry | Candidate pairs | search, store | M4 |
 | `src/h1bridge/compare/judge.py` | Runs the `compare_judge` task on at most `compare.judged` pairs per report | Pairs | Verdicts with `why_code`, confidence and evidence | `llm/` | M4 |
 | `src/h1bridge/compare/metrics.py` | Recall and precision by component, kind, severity and bounty | `comparison_item` rows | The metrics block | store | M4 |
@@ -98,9 +98,9 @@ Every component `hackerone-bridge` needs, with its responsibility, inputs, outpu
 
 | Component | Responsibility | M |
 | --- | --- | --- |
-| `pyproject.toml`, `uv.lock` | The uv project: `requires-python = ">=3.12"`, every dependency pinned in the lock file; extras `local-embeddings` (sentence-transformers) and `dev` (pytest, respx, ruff, mypy) | M0 |
+| `pyproject.toml`, `uv.lock` | The uv project: `requires-python = ">=3.12"`, every dependency pinned in the lock file; `lancedb` with `pyarrow` are core (the vector store), `sentence-transformers` with `torch` live in the extra `local-embeddings`, and `dev` carries pytest, respx, ruff, mypy | M0 |
 | `.gitignore` | `.venv/`, `__pycache__/`, `data/`, `*.sqlite*`, `config.toml`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`; `taxonomy.toml` is committed because it holds no report data | M0 |
-| `tests/conftest.py` | The fake HackerOne and GitHub transports (`respx`), the scripted fake LLM, the injected clock, the temporary data directory | M0 |
+| `tests/conftest.py` | The fake HackerOne and GitHub transports (`respx`), the scripted fake LLM, the fake embedder (deterministic hashed vectors), the injected clock, the temporary data directory (SQLite and LanceDB) | M0 |
 | `tests/fixtures/h1/*.json` | Sanitized recordings: a list page, a full report, an activities page, a 429 with `Retry-After`, a 404 | M1 |
 | `tests/fixtures/reviews/*.md` | Golden review files in the real format, one with the `Issues` table and issue sections, one truncated | M4 |
 | `tests/fixtures/injection/*.md` | Reports whose text tries to instruct the model or the operator | M2 |

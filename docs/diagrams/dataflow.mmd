@@ -9,7 +9,7 @@ flowchart TD
   LLMCLS["LLM task class: classify<br/>component, kind, CWE, keywords"]
   ENRICH["report_enrichment<br/>model, prompt_version, input_hash, evidence"]
   TEXTIDX["report_fts FTS5 BM25<br/>report_token: CVE, GHSA, CWE, paths, endpoints"]
-  EMB["report_embedding<br/>sqlite-vec, model and digest pinned"]
+  EMB["LanceDB report_vectors,<br/>review_issue_vectors<br/>BAAI/bge-m3, revision pinned"]
   HYBRID["hybrid search<br/>reciprocal rank fusion of FTS and vectors"]
   NEWSET["new-report set<br/>state new or pending-program-review<br/>or triaged_at is null"]
   CAND["duplicate_candidate<br/>top 20 retrieved, top 8 judged"]

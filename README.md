@@ -11,6 +11,7 @@ Status: design (2026-12-28). Nothing under `src/` exists yet; the documents here
 | [`docs/design.md`](docs/design.md) | The system design: decisions, architecture, data model, pipelines, security, configuration, testing, milestones, open questions |
 | [`docs/components.md`](docs/components.md) | Every component with its responsibility, inputs, outputs and dependencies |
 | [`docs/api-notes.md`](docs/api-notes.md) | The HackerOne and GitHub endpoints the design uses, with limits, permissions and caveats |
+| [`docs/embeddings.md`](docs/embeddings.md) | How embeddings are computed and indexed: document templates, `BAAI/bge-m3`, the LanceDB layout, the cache and the retrieval eval |
 | [`docs/publishing.md`](docs/publishing.md) | The publication runbook: gates, templates, the two-way link, idempotency, approvals |
 | [`docs/compare.md`](docs/compare.md) | The comparison with the review skill: parser contract, gates, judge contract, the why-not list, lessons |
 | [`docs/diagrams/`](docs/diagrams/) | Architecture, dataflow and four sequence diagrams, as Mermaid sources with rendered SVG and PNG |

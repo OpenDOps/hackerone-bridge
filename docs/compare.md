@@ -31,7 +31,7 @@ A file whose table has a different column count is parsed leniently by header na
 
 ## 4. Matching
 
-1. Retrieval: a hybrid query with the report's `summary_short`, `impact_summary`, `entities` and keywords against the review issues' titles, `**Where:**` and `**Flow.:**` text returns `compare.candidates` (20) issues.
+1. Retrieval: a hybrid query with the report's `summary_short`, `impact_summary`, `entities` and keywords against the review issues' titles, `**Where:**` and `**Flow.:**` text returns `compare.candidates` (20) issues. Both corpora are indexed at registration time: `review_issue_fts` in SQLite and the `review_issue_vectors` LanceDB table, embedded with the same model as the reports ([embeddings.md](embeddings.md)), so reports and issues go through one retrieval path.
 2. Gates: the component overlap (report component against the run's component set), the path overlap (report entity paths against `review_issue.paths`), the date gate of §3. A pair that fails the component gate is kept only when the path gate passes, since a report on `devshard` can sit in `x/inference`.
 3. Judge: at most `compare.judged` (10) pairs per report go to the `compare_judge` task, each with the report (summary, impact, the first 6,000 characters of the body, entities) and the issue (title, severity, kind, when, where, flow, affects) in separate untrusted blocks.
 

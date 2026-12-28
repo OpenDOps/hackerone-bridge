@@ -16,13 +16,13 @@ Taken decisions come from the operator's answers of 2026-12-28; the others are p
 | --- | --- | --- | --- |
 | D1 | HackerOne token role | Organization (program) API token; the Customer API v1 reads every report of the program and offers the triage writes | taken |
 | D2 | Where report text may be processed | Hosted models are allowed; the routing table names the models and every call is logged with its token counts | taken |
-| D3 | Stack | Python 3.12 managed by uv, SQLite with FTS5 and sqlite-vec, Typer CLI, FastAPI with Jinja and htmx for the web UI | taken |
+| D3 | Stack | Python 3.12 managed by uv, SQLite with FTS5 for records, LanceDB for vectors, Typer CLI, FastAPI with Jinja and htmx for the web UI | taken |
 | D4 | Interface | CLI `h1b` for automation and a local web UI bound to 127.0.0.1 | taken |
 | D5 | Publishing scope | Import new findings as HackerOne reports, comment on reports, create advisory drafts, publish advisories and request CVEs; each write behind an explicit yes | taken |
 | D6 | Diagrams | Mermaid sources rendered to SVG and PNG by `scripts/render-diagrams.sh`: the pinned `@mermaid-js/mermaid-cli` 12.2.0 (`mmdc`) where puppeteer can launch Chrome, otherwise the bundled mermaid 12.4.1 page through the system Chrome in headless mode (`scripts/render_diagrams.py`), which is the default on this Mac because its Node is an x64 build under Rosetta and puppeteer times out | taken |
 | D7 | Data location | Outside the repository: `~/.local/share/hackerone-bridge`, so no report text can be committed by accident | recommended |
 | D8 | Advisory package naming | `ecosystem = "other"`, `name = "gonka"`, version ranges over the repository's release tags, because the Go module paths of the monorepo (`github.com/productscience/inference`, `devshard`, `decentralized-api`) are not what a `go` ecosystem advisory would match | recommended, needs the release tag format confirmed |
-| D9 | Embeddings | A hosted OpenAI-compatible `/embeddings` endpoint when `[embeddings].backend = "hosted"`; otherwise `sentence-transformers` with `BAAI/bge-m3` on this Mac | recommended: hosted, consistent with D2 |
+| D9 | Embeddings | `BAAI/bge-m3` run locally through sentence-transformers, revision-pinned, vectors in LanceDB; a hosted `openai-embeddings` row stays available as an opt-in | taken by the operator 2026-12-28 |
 | D10 | Duplicate closure | The tool proposes and the operator decides; no state change on HackerOne without the operator's recorded decision and the yes flag | recommended |
 | D11 | Compare direction | Recall (did the skill catch the report) and precision (did HackerOne confirm what the skill found) in one comparison | recommended |
 | D12 | Review source | Parse the review files under `.review-work/` now (the `Issues` table and the issue sections); add an adapter for the review store when the design in `.claude/skills/review-core/store-design.md` (a local, git-ignored file) lands | recommended |
@@ -52,7 +52,7 @@ Five layers, each depending only on the layer below it:
 1. Interfaces: the Typer CLI (`src/h1bridge/cli.py`), the web UI (`src/h1bridge/web/`), and a launchd job that calls `h1b run`. All three call the same stage functions; the web UI has no logic of its own.
 2. Pipeline stages under `src/h1bridge/`: `sync`, `enrich`, `index`, `triage`, `brief`, `compare`, `publish`. A stage reads its work from the `job` table, so a stage interrupted at any point resumes where it stopped, and `h1b run`, launchd and a manual command execute the same code path.
 3. Services: `search/` (hybrid retrieval), `llm/` (routing, JSON-schema calls, token log), `export/`, and the two API clients `h1/` and `github/`.
-4. Store: one SQLite file `bridge.sqlite` with the tables, the FTS5 index and the sqlite-vec vectors; the raw archive `raw/`; the attachment quarantine `attachments/`; outputs `compare/`, `exports/`, `log/`.
+4. Store: one SQLite file `bridge.sqlite` with the records and the FTS5 index, a LanceDB directory beside it for the vectors, the raw archive `raw/`, the attachment quarantine `attachments/`, outputs `compare/`, `exports/`, `log/` — all under the data directory.
 5. External: HackerOne API v1, GitHub REST API, the LLM endpoints, the embedding endpoint, and the review files under `.review-work/`.
 
 The LLM never produces an action. Every LLM call returns a JSON document validated against a pydantic model with closed enums; code decides what happens with the verdict.
@@ -67,7 +67,7 @@ The inventory with responsibilities, inputs, outputs and dependencies is [compon
 | Clients | `h1/client.py`, `h1/reports.py`, `h1/activities.py`, `h1/scopes.py`, `h1/writes.py`, `h1/attachments.py`, `github/advisories.py`, `github/releases.py`, `github/auth.py` |
 | Pipeline | `sync/`, `enrich/`, `index/`, `triage/`, `brief/`, `compare/`, `publish/` |
 | Services | `search/`, `llm/`, `export/`, `audit/` |
-| Store | `store/schema.sql`, `store/migrations/`, `store/repository.py`, `store/fts.py`, `store/vectors.py`, `store/rawstore.py` |
+| Store | `store/schema.sql`, `store/migrations/`, `store/repository.py`, `store/fts.py`, `store/vectors.py` (LanceDB), `store/rawstore.py` |
 | Configuration | `config.py`, `config.toml`, `taxonomy.toml` |
 | Tooling | `pyproject.toml`, `uv.lock`, `scripts/render-diagrams.sh`, `tests/` |
 
@@ -85,7 +85,9 @@ Schema in `src/h1bridge/store/schema.sql`, migrations numbered `V<n>__<name>.sql
 | `summary` | HackerOne summaries (`category` is `researcher`, `team` or `triage`) and the bridge's own summaries |
 | `attachment` | Metadata, `sha256`, `local_path`, `downloaded_at`; the file itself lives in the quarantine directory |
 | `report_enrichment` | The bridge's categories: `component`, `component_source`, `component_evidence`, `kind`, `kind_source`, `cwe_suggested`, `summary_short`, `impact_summary`, `entities` (JSON), `keywords` (JSON), `model`, `prompt_version`, `input_hash`, `created_at` |
-| `report_fts`, `report_token`, `report_embedding` | The FTS5 index over title, summary and body; the identifier tokens; the vectors in a sqlite-vec `vec0` table keyed by report and embedding model |
+| `report_fts`, `report_token`, `review_issue_fts` | The FTS5 indexes over the reports (title, summary, body) and over the registered review issues (title, `Where`, `Flow`); the identifier tokens for exact CVE, GHSA, CWE and path matches |
+| `embedding_cache` | `sha256(model, revision, instruction, text)` → vector; a rebuild or a re-index never re-computes an unchanged text |
+| LanceDB tables `report_vectors`, `review_issue_vectors` | The vectors: one row per document and embedding model (`report_id` or `run_id` + `issue_id`, `vector`, `embedding_model`, `model_revision`, `input_hash`, plus `component`, `kind`, `state`, `submitted_at` as pre-filter columns); stored under `storage.vectors_dir`, rebuilt from SQLite and `embedding_cache` without re-calling the model |
 | `job` | The queue: `kind`, `key`, `state` (`pending`, `running`, `done`, `failed`, `needs_operator`), `attempts`, `last_error` |
 | `sync_state` | Watermarks: `scopes_synced_at`, `reports_full_done_at`, `activities_updated_at`, `safety_net_at` |
 | `duplicate_candidate`, `triage_brief`, `triage_brief_item` | Duplicate proposals with their ranks and verdicts; the briefs and their rows |
@@ -128,11 +130,12 @@ Untrusted content rules, in `enrich/injection.py`: the report text is placed ins
 
 ### 6.3 Search
 
-Three indexes built from `title`, `summary_short`, `impact_summary`, `entities`, `keywords` and the first 12,000 characters of the body:
+The reports and the registered review issues are indexed in two stores; the exact composition of what is embedded is [embeddings.md](embeddings.md):
 
-- `report_fts`: FTS5 with `tokenize = 'unicode61 remove_diacritics 2'`, BM25 ranking.
-- `report_token`: exact identifiers split on `/`, `.`, `_`, `-`, `:` and `?` (CVE, GHSA and CWE ids, file paths, endpoints, message types), for the searches a word index answers badly.
-- `report_embedding`: sqlite-vec `vec0` table, cosine distance, keyed by `(report_id, embedding_model)` so a new model is indexed beside the old one and swapped with one configuration change.
+- Lexical, in SQLite: `report_fts` (FTS5, `tokenize = 'unicode61 remove_diacritics 2'`, BM25) over title, summary and body; `report_token` for exact identifiers split on `/`, `.`, `_`, `-`, `:` and `?` (CVE, GHSA and CWE ids, file paths, endpoints, message types); `review_issue_fts` over the review issues' title, `**Where:**` and `**Flow.:**` text.
+- Semantic, in LanceDB (`storage.vectors_dir`): the tables `report_vectors` and `review_issue_vectors`, one row per document and embedding model, embedded with `BAAI/bge-m3` (1,024 dimensions, 8,192-token context, revision-pinned). Below roughly 10,000 rows LanceDB searches flat, which is exact; past it, `create_index` builds the ANN index. Scalar columns (`component`, `kind`, `state`, `model`) serve as `where()` pre-filters, so the duplicate and compare retrievals narrow before they scan.
+
+The embedding document is a fixed template of the enriched fields plus the body head, never the raw report; `store/vectors.py` is the only writer of the vector tables, and they are rebuilt from SQLite plus `embedding_cache` without re-calling the model.
 
 `search/hybrid.py` fuses the FTS and vector result lists with reciprocal rank fusion (`rrf_k = 60`), applies the filters (state, component, scope, kind, CWE, severity, rewarded, date range) and returns `top_k` (20) rows with both ranks. `h1b search` and the web UI search box call the same function; `--mode fts|vector|hybrid` exposes each list for tuning.
 
@@ -177,7 +180,7 @@ Every write goes through `publish/actions.py`: dry-run by default, `--yes` to ex
 
 - `h1b run` executes one pass: sync, then the `enrich`, `index` and `triage` jobs, then the brief when something new arrived. Compare and publish are never run by the schedule.
 - `launchd/com.gonka.hackerone-bridge.run.plist` runs `h1b run` every 900 seconds (`StartInterval`); the plist is an example to install with `launchctl`, not installed by the project.
-- `h1b status` prints the watermarks, the queue depths, the last brief and the pending publications; `h1b doctor` checks the tokens (`GET /v1/me/programs` lists the handle), the database (FTS5 and sqlite-vec load), the LLM and embedding endpoints, and the GitHub permission (`GET /repos/<owner>/<repo>/security-advisories?state=draft` answers 200 for a security manager or administrator, 403 otherwise); `h1b backup` runs `VACUUM INTO` and tars the attachments; `h1b log tail` follows `log/audit.jsonl`.
+- `h1b status` prints the watermarks, the queue depths, the last brief and the pending publications; `h1b doctor` checks the tokens (`GET /v1/me/programs` lists the handle), the database (FTS5 loads) and the vector store (the LanceDB directory opens and answers a probe query), the local embedding model (loads and returns one vector), the LLM endpoints, and the GitHub permission (`GET /repos/<owner>/<repo>/security-advisories?state=draft` answers 200 for a security manager or administrator, 403 otherwise); `h1b backup` runs `VACUUM INTO`, copies the LanceDB directory and tars the attachments; `h1b log tail` follows `log/audit.jsonl`.
 
 ## 7. Security and data handling
 
@@ -205,10 +208,12 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 | `h1.activity_overlap_seconds` | `300` | Overlap of the incremental query behind the watermark |
 | `h1.attachments_enabled` | `false` | Download attachments only when asked |
 | `h1.attachment_max_bytes`, `h1.attachments_total_max_bytes` | `26214400`, `536870912` | 25 MiB per file, 512 MiB in total |
-| `[[models]]` | none | Named OpenAI-compatible endpoints (`kind` is `openai-chat` or `openai-embeddings`) |
+| `storage.vectors_dir` | `lancedb` | The LanceDB directory, under `storage.data_dir` |
+| `[[models]]` | none | Named OpenAI-compatible endpoints (`kind` is `openai-chat` or `openai-embeddings`); the `openai-embeddings` row is optional since D9 |
 | `[[routing.tasks]]` | none | One row per task class (`summary`, `classify`, `duplicate_judge`, `compare_judge`, `advisory_writer`) with the ordered `models` fallback chain, `temperature` and `max_input_chars` |
-| `embeddings.backend` | `hosted` | `hosted` uses the `openai-embeddings` model row; `local` uses sentence-transformers |
-| `embeddings.local_model` | `BAAI/bge-m3` | The local model, pinned by name and digest in the index |
+| `embeddings.backend` | `local` | `local` loads `BAAI/bge-m3` through sentence-transformers; `hosted` uses the `openai-embeddings` model row |
+| `embeddings.model`, `embeddings.revision` | `BAAI/bge-m3`, pinned to a commit of the model repository | The local embedder; both go into every vector row |
+| `embeddings.body_head_tokens`, `embeddings.device` | `2000`, `auto` | How much of the body joins the embedding document; `mps` on Apple Silicon, `cpu` otherwise |
 | `enrich.summary_sentences_min`, `enrich.summary_sentences_max` | `2`, `4` | Length of `summary_short` |
 | `search.rrf_k`, `search.top_k` | `60`, `20` | Fusion constant and result size |
 | `dedupe.candidates`, `dedupe.judged` | `20`, `8` | Retrieved and judged candidates per new report |
@@ -223,14 +228,14 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 
 ## 9. Testing
 
-- Every test is deterministic: no sleep, no network, no clock; `respx` mocks HackerOne and GitHub, a scripted fake LLM answers the judge contracts, and an injected clock drives the watermarks and the budget.
+- Every test is deterministic: no sleep, no network, no clock; `respx` mocks HackerOne and GitHub, a scripted fake LLM answers the judge contracts, a fake embedder returns deterministic hashed vectors, and an injected clock drives the watermarks and the budget.
 - Fixtures: sanitized recordings of real payloads under `tests/fixtures/h1/` (the operator records them with `h1b sync --record-fixtures` into a git-ignored directory and strips identities by hand); golden review files under `tests/fixtures/reviews/` taken from the real format (the `Issues` table with the `#`, `Severity`, `Issue`, `Role / Kind`, `When`, `Decision`, `Status`, `Git` columns and the `### M1.` sections).
 - Cases the suite must hold: pagination stops when `links.next` is absent and ignores `links.last`; the watermark advances only after the last page; a 429 waits and retries; the overlap re-reads without duplicating rows; a 404 marks `missing_at`; the untrusted-content corpus leaves verdicts and actions unchanged; a re-run of `publish comment` posts nothing twice; `compare run` on a golden pair yields the golden verdicts; the parser reads a review file whose table has eight columns; the web UI rejects a write without the CSRF token and the confirmation.
 - Gates (in `AGENTS.md`): `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy src`, `pytest -q`.
 
 ## 10. Performance and cost
 
-- Store: 5,000 reports with 20 activities each is 100,000 activity rows, a few hundred megabytes with bodies; FTS5 and sqlite-vec answer a query in milliseconds at this size; 5,000 vectors of 1,024 dimensions are 20 MB.
+- The store: 5,000 reports with 20 activities each is 100,000 activity rows, a few hundred megabytes with bodies; FTS5 answers a query in milliseconds at this size; the LanceDB vectors of 5,000 documents at 1,024 dimensions are about 20 MB and a flat (brute-force, exact) query stays in single-digit milliseconds — an ANN index is created only past roughly 10,000 rows.
 - Initial enrichment: about 6,000 input tokens and 600 output tokens per report for `summary` and `classify`; for 2,000 reports that is 12M input and 1.2M output tokens, about USD 2.50 at the DeepSeek Flash list prices in the model catalog (0.15 and 0.60 per million). Judging runs only for untriaged reports, at most 8 pairs each.
 - Incremental runs: a few requests per 15 minutes for a quiet program; the safety-net queries add two per run.
 
@@ -241,7 +246,7 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 | M0 Skeleton | Project, config, taxonomy, schema, clients, `doctor`, `auth login` | `h1b doctor` passes against the real program with read permissions |
 | M1 Sync and search | Full and incremental sync, raw archive, FTS, `report get`, `search --mode fts` | A re-run of the incremental sync changes nothing on a quiet program; the fixtures tests pass |
 | M2 Enrichment and brief | Rules, `summary` and `classify`, `enrich`, `brief`, `export known` | Every report has a summary and a component with a recorded source; the brief names module and scope |
-| M3 Vectors and triage | Embeddings, hybrid search, duplicate candidates and judge, `triage list/decide/apply`, web UI v1 | The operator triages a new report from the brief to the applied decision without another tool |
+| M3 Vectors and triage | `BAAI/bge-m3` embeddings into the LanceDB tables, hybrid search, duplicate candidates and judge, `triage list/decide/apply`, web UI v1 | The operator triages a new report from the brief to the applied decision without another tool |
 | M4 Compare | Review-file parser, registry, matcher, judge, lessons, `compare/<id>.md`, `proposals.md` | One comparison over the existing review runs and the reports of the same window is read and judged useful |
 | M5 Publish | `plan`, `import-h1`, `draft-advisory`, `comment`, `advisory`, CVE sync, publication page | One real advisory is drafted, linked in a HackerOne comment, published and its CVE written back |
 | M6 Operations | launchd job, `status`, `backup`, `log tail`, category pages, `export corpus` | A week of unattended runs; the corpus export feeds one review run through `--known` |
@@ -252,7 +257,7 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 2. The release tag format of `gonka-ai/gonka` and whether every advisory should request a CVE or only High and Critical ones (D8, D15).
 3. Whether the advisory link comment on a report is public to the reporter (recommended, because the reporter's fix flow in `SECURITY.md` depends on it) or internal.
 4. Which review directories besides `.review-work` the compare should register, and whether design reviews count beside security audits.
-5. The embedding backend (D9) and the LLM endpoints behind the routing rows (the provider API model ids are examples in `config.example.toml` until `h1b doctor` verifies them).
+5. The LLM endpoints behind the routing rows (the provider API model ids are examples in `config.example.toml` until `h1b doctor` verifies them). The embedding side is settled: `BAAI/bge-m3` locally, vectors in LanceDB (D9); pin the model revision at setup and keep the hosted row as the opt-in.
 6. Whether a Discord channel should receive the brief, given that it names undisclosed reports.
 
 ## 13. Documents in this folder
@@ -263,6 +268,7 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 | [AGENTS.md](../AGENTS.md) | The rules and gates of the component for agents and engineers |
 | [components.md](components.md) | Every component with its responsibility, inputs, outputs and dependencies |
 | [api-notes.md](api-notes.md) | The HackerOne and GitHub endpoints the design uses, with limits, permissions and the caveats found in their documentation on 2026-12-28 |
+| [embeddings.md](embeddings.md) | How embeddings are computed and indexed: document templates, the `BAAI/bge-m3` setup, the LanceDB layout, the cache and the retrieval eval |
 | [publishing.md](publishing.md) | The publication runbook: gates, templates, endpoints, idempotency, approvals |
 | [compare.md](compare.md) | The comparison method: parser contract, gates, judge contract, the why-not list, lessons |
 | [../config.example.toml](../config.example.toml) | Every configuration key with its default |

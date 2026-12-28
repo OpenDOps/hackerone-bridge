@@ -21,7 +21,7 @@ sequenceDiagram
   LLM-->>ENR: JSON that passes the schema
   ENR->>DB: report_enrichment for 4242
   RUN->>SRCH: index report 4242, FTS, tokens, embedding
-  SRCH->>DB: report_fts, report_token, report_embedding
+  SRCH->>DB: report_fts and report_token to SQLite, the vector row to LanceDB
   RUN->>SRCH: query with summary and entities of 4242, top 20
   SRCH->>DB: reciprocal rank fusion over FTS and vectors
   DB-->>SRCH: candidates 4101, 3988, 3770 and more

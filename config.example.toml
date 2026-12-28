@@ -20,6 +20,8 @@ release_tag_prefix = "v"
 # Outside the repository, so no report text can be committed by accident.
 data_dir = "~/.local/share/hackerone-bridge"
 raw_compression = "zstd"
+# The LanceDB directory holding the vector tables, created under data_dir.
+vectors_dir = "lancedb"
 
 [h1]
 base_url = "https://api.hackerone.com/v1"
@@ -67,12 +69,15 @@ base_url = "http://127.0.0.1:11434/v1"
 api_key_env = ""
 model = "qwen3"
 
+# Optional hosted embedder (D9: the primary is the local bge-m3 configured under [embeddings]).
+# DeepSeek has no embedding endpoint; point this at any OpenAI-compatible /embeddings provider you trust,
+# or delete the row. `h1b doctor` verifies it before it is used.
 [[models]]
 name = "embeddings"
 kind = "openai-embeddings"
-base_url = "https://api.deepseek.com"
-api_key_env = "DEEPSEEK_API_KEY"
-model = "bge-m3"
+base_url = "https://api.z.ai/api/paas/v4"
+api_key_env = "ZAI_API_KEY"
+model = "embedding-3"
 dimensions = 1024
 
 # One row per task class. The first model of `models` that answers serves the call; the chain is the fallback order.
@@ -108,10 +113,18 @@ temperature = 0.0
 max_input_chars = 60000
 
 [embeddings]
-# "hosted" uses the [[models]] row of kind openai-embeddings; "local" uses sentence-transformers with local_model.
-backend = "hosted"
-local_model = "BAAI/bge-m3"
+# Decision D9: the primary embedder is BAAI/bge-m3, run locally through sentence-transformers; vectors land in LanceDB.
+backend = "local"            # local | hosted
+model = "BAAI/bge-m3"
+# Pin the revision to a commit sha of the model repository at setup; the revision is stored with every vector.
+revision = ""
+dimensions = 1024            # bge-m3 dense output
+body_head_tokens = 2000      # how much of the body joins the embedding document
 batch_size = 32
+device = "auto"              # auto | mps | cpu
+# bge-m3 needs no instruction prefixes; set these when switching to a model that does (Qwen3, E5, nomic).
+instruction_document = ""
+instruction_query = ""
 
 [llm]
 daily_token_budget = 20000000

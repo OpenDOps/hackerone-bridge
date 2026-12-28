@@ -29,7 +29,7 @@ Every component `hackerone-bridge` needs, with its responsibility, inputs, outpu
 
 | Component | Responsibility | Inputs | Outputs | Depends on | M |
 | --- | --- | --- | --- | --- | --- |
-| `src/h1bridge/store/schema.sql`, `store/migrations/V<n>__<name>.sql` | The schema of [design.md](design.md) §5 and its migrations, applied when the database opens | The database file | A migrated database | `sqlite3` | M0 |
+| `src/h1bridge/store/migrations/V<n>__<name>.sql` | The schema of [design.md](design.md) §5 and its migrations, applied when the database opens | The database file | A migrated database | `sqlite3` | M0 |
 | `src/h1bridge/store/repository.py` | The connection (WAL, foreign keys, busy timeout), the unit of work, the upserts of every table, the selection queries the services use | Rows | Rows | schema | M0 |
 | `src/h1bridge/store/jobs.py` | The queue: claim a `pending` job in one transaction, heartbeat, `done`, `failed` after `attempts`, `needs_operator` | `job` rows | Claimed jobs | `repository.py` | M0 |
 | `src/h1bridge/store/fts.py` | The FTS5 table, the identifier splitter for `report_token`, the BM25 query | Text | Ranked report ids | `repository.py` | M1 |
@@ -89,7 +89,7 @@ Every component `hackerone-bridge` needs, with its responsibility, inputs, outpu
 
 | Component | Responsibility | Inputs | Outputs | Depends on | M |
 | --- | --- | --- | --- | --- | --- |
-| `src/h1bridge/config.py` | The pydantic-settings models of every key in [config.example.toml](../config.example.toml); unknown keys fail; `h1b config validate` prints the resolved values | `config.toml`, environment | The validated configuration | `pydantic-settings` | M0 |
+| `src/h1bridge/config.py` | The pydantic models of every key in [config.example.toml](../config.example.toml) with `extra = "forbid"`; unknown keys fail; `h1b config validate` prints the resolved values | `config.toml`, environment | The validated configuration | `pydantic` | M0 |
 | `config.toml` | The operator's file; git-ignored; `config.example.toml` is the template | — | — | — | M0 |
 | `src/h1bridge/taxonomy.py` | Loads and validates `taxonomy.toml` (`version`, `[[components]]` with their rules, `kinds`, `cwe_to_kind`, `[[why_codes]]` with their targets); the loaded version is part of `input_hash` | `taxonomy.toml` | The taxonomy | `pydantic` | M2 |
 | `taxonomy.toml` | Operator-owned data; `taxonomy.example.toml` is the seed for gonka | — | — | — | M2 |
@@ -98,9 +98,9 @@ Every component `hackerone-bridge` needs, with its responsibility, inputs, outpu
 
 | Component | Responsibility | M |
 | --- | --- | --- |
-| `pyproject.toml`, `uv.lock` | The uv project: `requires-python = ">=3.12"`, every dependency pinned in the lock file; `lancedb` with `pyarrow` are core (the vector store), `sentence-transformers` with `torch` live in the extra `local-embeddings`, and `dev` carries pytest, respx, ruff, mypy | M0 |
+| `pyproject.toml`, `uv.lock` | The uv project: `requires-python = ">=3.12"`, every dependency pinned in the lock file; `lancedb` with `pyarrow` are core (the vector store), `sentence-transformers` with `torch` live in the extra `local-embeddings`, and `dev` carries pytest, ruff, mypy | M0 |
 | `.gitignore` | `.venv/`, `__pycache__/`, `data/`, `*.sqlite*`, `config.toml`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`; `taxonomy.toml` is committed because it holds no report data | M0 |
-| `tests/conftest.py` | The fake HackerOne and GitHub transports (`respx`), the scripted fake LLM, the fake embedder (deterministic hashed vectors), the injected clock, the temporary data directory (SQLite and LanceDB) | M0 |
+| `tests/conftest.py` | The fake HackerOne and GitHub transports (the `httpx.MockTransport` handler), the scripted fake LLM, the fake embedder (deterministic hashed vectors), the injected clock, the temporary data directory (SQLite and LanceDB) | M0 |
 | `tests/fixtures/h1/*.json` | Sanitized recordings: a list page, a full report, an activities page, a 429 with `Retry-After`, a 404 | M1 |
 | `tests/fixtures/reviews/*.md` | Golden review files in the real format, one with the `Issues` table and issue sections, one truncated | M4 |
 | `tests/fixtures/injection/*.md` | Reports whose text tries to instruct the model or the operator | M2 |

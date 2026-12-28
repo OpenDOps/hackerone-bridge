@@ -1,0 +1,185 @@
+"""The ``h1b`` command line.
+
+M0 ships ``auth``, ``config validate`` and ``doctor``. The sync, enrich, index, search, brief,
+triage, compare, publish, export and serve groups register here as their milestones land
+(docs/overview-plan.md).
+"""
+
+from __future__ import annotations
+
+import platform
+from typing import Annotated, Any
+
+import orjson
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from h1bridge import __version__
+from h1bridge.config import Config, ConfigError, config_path, load_config
+from h1bridge.doctor import Check, run_doctor
+from h1bridge.h1 import auth as h1_auth
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_DEPENDENCY = 3
+EXIT_REFUSED = 4
+
+app = typer.Typer(
+    help="hackerone-bridge (h1b): the operator tool of the HackerOne program.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+auth_app = typer.Typer(help="Store and inspect the HackerOne API credentials.", no_args_is_help=True)
+config_app = typer.Typer(help="Validate and inspect config.toml.", no_args_is_help=True)
+app.add_typer(auth_app, name="auth")
+app.add_typer(config_app, name="config")
+
+console = Console()
+error_console = Console(stderr=True)
+
+ConfigOption = Annotated[str | None, typer.Option("--config", help="Path to config.toml.")]
+JsonOption = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON instead of a table.")]
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        console.print(f"h1b {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    version: Annotated[bool, typer.Option("--version", "-V", callback=_version_callback, is_eager=True)] = False,
+) -> None:
+    """hackerone-bridge (h1b): the operator tool of the HackerOne program."""
+
+
+def _load_config(config_file: str | None) -> Config:
+    try:
+        path = config_path(config_file)
+        if path is None:
+            raise ConfigError("no configuration found; copy config.example.toml to config.toml")
+        return load_config(path)
+    except ConfigError as error:
+        error_console.print(f"[red]config error:[/red] {error}")
+        raise typer.Exit(code=EXIT_DEPENDENCY) from None
+
+
+@auth_app.command("login")
+def auth_login(
+    identifier: Annotated[str | None, typer.Option(help="The API token identifier (the Basic auth user name).")] = None,
+    token: Annotated[str | None, typer.Option("--token", help="The API token secret.", hide_input=True)] = None,
+    config_file: ConfigOption = None,
+) -> None:
+    """Store the HackerOne API credentials in the macOS Keychain."""
+    config = _load_config(config_file)
+    if not identifier:
+        identifier = typer.prompt("API token identifier")
+    if not token:
+        token = typer.prompt("API token", hide_input=True)
+    if platform.system() != "darwin":
+        error_console.print("Keychain storage requires macOS; export the environment variables instead:")
+        error_console.print(
+            f'  export {config.h1.api_identifier_env}="{identifier}" {config.h1.api_token_env}="<token>"'
+        )
+        raise typer.Exit(code=EXIT_DEPENDENCY)
+    h1_auth.store_keychain(config.h1.keychain_service, identifier, token)
+    console.print(f"Credentials stored under the Keychain service [bold]{config.h1.keychain_service}[/bold].")
+    console.print("Run [bold]h1b doctor[/bold] to verify them against the live API.")
+
+
+@auth_app.command("logout")
+def auth_logout(config_file: ConfigOption = None) -> None:
+    """Delete the stored Keychain credentials."""
+    config = _load_config(config_file)
+    if h1_auth.delete_keychain(config.h1.keychain_service):
+        console.print("Credentials deleted.")
+    else:
+        error_console.print("No stored credentials found.")
+        raise typer.Exit(code=EXIT_DEPENDENCY)
+
+
+@auth_app.command("status")
+def auth_status(config_file: ConfigOption = None) -> None:
+    """Show which credentials would be used and where they come from."""
+    config = _load_config(config_file)
+    credentials = h1_auth.load_credentials(
+        identifier_env=config.h1.api_identifier_env,
+        token_env=config.h1.api_token_env,
+        keychain_service=config.h1.keychain_service,
+    )
+    if credentials is None:
+        error_console.print("No HackerOne credentials found (environment or Keychain).")
+        raise typer.Exit(code=EXIT_DEPENDENCY)
+    console.print(f"source: {credentials.source}  identifier: {credentials.identifier}")
+
+
+@config_app.command("validate")
+def config_validate(config_file: ConfigOption = None, as_json: JsonOption = False) -> None:
+    """Print the resolved configuration; an unknown key or a missing file exits 2."""
+    try:
+        path = config_path(config_file)
+        if path is None:
+            raise ConfigError("no configuration found; copy config.example.toml to config.toml")
+        config = load_config(path)
+    except ConfigError as error:
+        error_console.print(f"[red]config error:[/red] {error}")
+        raise typer.Exit(code=EXIT_USAGE) from None
+    payload: dict[str, Any] = config.model_dump(mode="json")
+    if as_json:
+        # Plain print: the rich console would wrap long lines and break the JSON.
+        print(orjson.dumps(payload, option=orjson.OPT_INDENT_2).decode())
+        return
+    table = Table(title=f"{path} (version {config.version})")
+    table.add_column("section")
+    table.add_column("key")
+    table.add_column("value")
+    for section, values in payload.items():
+        if isinstance(values, dict):
+            for key, value in values.items():
+                table.add_row(str(section), str(key), _short(value))
+        else:
+            table.add_row("", str(section), _short(values))
+    for model in config.models:
+        table.add_row("models", model.name, f"{model.kind} {model.model} @ {model.base_url}")
+    for task in config.routing.tasks:
+        table.add_row("routing", task.task, " -> ".join(task.models))
+    console.print(table)
+
+
+def _short(value: Any, limit: int = 70) -> str:
+    text = str(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+@app.command()
+def doctor(
+    config_file: ConfigOption = None,
+    offline: Annotated[bool, typer.Option("--offline", help="Skip every network probe.")] = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Check configuration, storage, vectors, embedder, credentials and every external endpoint."""
+    checks: list[Check] = run_doctor(config_file=config_file, offline=offline)
+    if as_json:
+        # Plain print: the rich console would wrap long lines and break the JSON.
+        print(orjson.dumps([check.__dict__ for check in checks], option=orjson.OPT_INDENT_2).decode())
+    else:
+        table = Table(title="h1b doctor")
+        table.add_column("check")
+        table.add_column("status")
+        table.add_column("detail")
+        styles = {"pass": "green", "warn": "yellow", "fail": "red", "skip": "dim"}
+        for check in checks:
+            table.add_row(check.name, f"[{styles.get(check.status, '')}]{check.status}[/]", check.detail)
+        console.print(table)
+    if any(check.failed for check in checks):
+        raise typer.Exit(code=EXIT_DEPENDENCY)
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()

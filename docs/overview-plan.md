@@ -7,7 +7,7 @@ Status: plan, written 2026-12-28. The milestone list M0–M6 with its done-when 
 | # | Decision | Verdict | Status |
 | --- | --- | --- | --- |
 | P1 | Three parallel lanes: A (ingest and store), B (intelligence), C (integration and publishing); one owner per lane; three agents run in parallel, matching the operator's working style | recommended | taken (operator, 2026-12-28) |
-| P2 | The contract files — `cli.py`, `store/schema.sql`, `config.py`, `taxonomy.py` — are written once in M0 by lane A, then owned by lane A; every other lane reads them and requests changes through the integrator | recommended | taken (operator, 2026-12-28) |
+| P2 | The contract files — `cli.py`, the store migrations, `config.py`, `taxonomy.py` — are written once in M0 by lane A, then owned by lane A; every other lane reads them and requests changes through the integrator | recommended | taken (operator, 2026-12-28) |
 | P3 | One writer per file at any time; a lane ships its tests with its code and runs the [AGENTS.md](../AGENTS.md) gates before handing the milestone in | recommended | taken (operator, 2026-12-28) |
 | P4 | Operator-in-the-loop steps are serial and gate the lanes (§5): the program token, fixture recording, the first real sync, the eval acceptance, the first advisory review | recommended | taken (operator, 2026-12-28) |
 | P5 | A milestone is done when its lane's work items and the integration checklist (§4) both hold; the done-when of [design.md](design.md) §11 stays authoritative | recommended | taken (operator, 2026-12-28) |
@@ -65,7 +65,7 @@ The critical path is A0 → A2 → B3 → B4 → B5 → B7: nothing downstream o
 | --- | --- | --- | --- |
 | Project, pinned deps, `.gitignore` | `pyproject.toml`, `uv.lock` | nothing | `uv sync --frozen` passes; `lancedb`, `pyarrow` import; the `local-embeddings` extra resolves |
 | Configuration and taxonomy | `src/h1bridge/config.py`, `taxonomy.py`, `config.example.toml`, `taxonomy.example.toml` | nothing | unknown keys fail; `h1b config validate` prints resolved values; the taxonomy version is loadable |
-| Store | `store/schema.sql`, `store/migrations/V1__init.sql`, `store/repository.py`, `store/jobs.py`, `store/rawstore.py` | configuration | migrations apply on an empty file; the job queue claims and completes one job in a test |
+| Store | `store/migrations/V1__init.sql`, `store/repository.py`, `store/jobs.py`, `store/rawstore.py` | configuration | migrations apply on an empty file; the job queue claims and completes one job in a test |
 | HackerOne client | `h1/client.py`, `h1/auth.py`, `h1/scopes.py` | configuration | paginates by `links.next` over fixtures; a 429 honors `Retry-After`; Basic auth from Keychain or env |
 | GitHub auth | `github/auth.py` | configuration | token resolution order works; a probe request is signed |
 | CLI, doctor, audit | `cli.py`, `audit/log.py`, `h1b doctor`, `h1b auth login`, `h1b config validate` | all of the above | `h1b doctor` passes against the real program with read permissions (operator step) |

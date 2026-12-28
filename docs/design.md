@@ -145,13 +145,13 @@ The inventory with responsibilities, inputs, outputs and dependencies is [compon
 | Clients | `h1/client.py`, `h1/reports.py`, `h1/activities.py`, `h1/scopes.py`, `h1/writes.py`, `h1/attachments.py`, `github/advisories.py`, `github/releases.py`, `github/auth.py` |
 | Pipeline | `sync/`, `enrich/`, `index/`, `triage/`, `brief/`, `compare/`, `publish/` |
 | Services | `search/`, `llm/`, `export/`, `audit/` |
-| Store | `store/schema.sql`, `store/migrations/`, `store/repository.py`, `store/fts.py`, `store/vectors.py` (LanceDB), `store/rawstore.py` |
+| Store | `store/migrations/`, `store/repository.py`, `store/jobs.py`, `store/fts.py`, `store/vectors.py` (LanceDB), `store/rawstore.py` |
 | Configuration | `config.py`, `config.toml`, `taxonomy.toml` |
 | Tooling | `pyproject.toml`, `uv.lock`, `scripts/render-diagrams.sh`, `tests/` |
 
 ## 5. Data model
 
-Schema in `src/h1bridge/store/schema.sql`, migrations numbered `V<n>__<name>.sql` and applied when the database opens. The normalized tables are a projection of the raw archive: `h1b rebuild --from-raw` drops and refills them without calling HackerOne.
+The schema ships as numbered migrations in `src/h1bridge/store/migrations/V<n>__<name>.sql`, applied when the database opens. The normalized tables are a projection of the raw archive: `h1b rebuild --from-raw` drops and refills them without calling HackerOne.
 
 | Table | Holds |
 | --- | --- |
@@ -519,7 +519,7 @@ Every write goes through `publish/actions.py`: dry-run by default, `--yes` to ex
 
 ## 8. Configuration
 
-One strict file, `config.toml`, validated by pydantic-settings; `h1b config validate` prints the resolved values and exits non-zero on an unknown key. The template with every key is [config.example.toml](../config.example.toml). The names and defaults the design relies on:
+One strict file, `config.toml`, validated by the pydantic models of `config.py`; `h1b config validate` prints the resolved values and exits non-zero on an unknown key. The template with every key is [config.example.toml](../config.example.toml). The names and defaults the design relies on:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -554,7 +554,7 @@ One strict file, `config.toml`, validated by pydantic-settings; `h1b config vali
 
 ## 9. Testing
 
-- Every test is deterministic: no sleep, no network, no clock; `respx` mocks HackerOne and GitHub, a scripted fake LLM answers the judge contracts, a fake embedder returns deterministic hashed vectors, and an injected clock drives the watermarks and the budget.
+- Every test is deterministic: no sleep, no network, no clock; the `httpx.MockTransport` handler mocks HackerOne and GitHub, a scripted fake LLM answers the judge contracts, a fake embedder returns deterministic hashed vectors, and an injected clock drives the watermarks and the budget.
 - Fixtures: sanitized recordings of real payloads under `tests/fixtures/h1/` (the operator records them with `h1b sync --record-fixtures` into a git-ignored directory and strips identities by hand); golden review files under `tests/fixtures/reviews/` taken from the real format (the `Issues` table with the `#`, `Severity`, `Issue`, `Role / Kind`, `When`, `Decision`, `Status`, `Git` columns and the `### M1.` sections).
 - Cases the suite must hold: pagination stops when `links.next` is absent and ignores `links.last`; the watermark advances only after the last page; a 429 waits and retries; the overlap re-reads without duplicating rows; a 404 marks `missing_at`; the untrusted-content corpus leaves verdicts and actions unchanged; a re-run of `publish comment` posts nothing twice; `compare run` on a golden pair yields the golden verdicts; the parser reads a review file whose table has eight columns; the web UI rejects a write without the CSRF token and the confirmation.
 - Gates (in `AGENTS.md`): `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy src`, `pytest -q`.

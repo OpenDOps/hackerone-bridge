@@ -1,7 +1,29 @@
 # Taxonomy of hackerone-bridge: the categories the enrichment assigns and the comparison judges by.
 # Copy to taxonomy.toml once and commit the copy: it holds categories and rules, never report data. The loaded `version` is part of every enrichment's input_hash, so a change re-enriches the reports.
+# TOML order matters: the top-level keys (version, kinds) must come before any table header.
 
 version = 1
+
+kinds = [
+  "validation",
+  "authorization",
+  "resource-exhaustion",
+  "state-wedge",
+  "poisoning",
+  "supply-chain",
+  "secrets",
+  "information-disclosure",
+  "classification",
+  "cryptography",
+  "consensus",
+  "economics",
+  "key-management",
+  "injection",
+  "memory-safety",
+  "network",
+  "configuration",
+  "unknown",
+]
 
 [program]
 # The structured-scope asset that covers the repository, for reports the bridge imports (publishing.md §6.3); `h1b doctor` prints the exact identifier.
@@ -99,28 +121,6 @@ rules = [
 id = "unmapped"
 title = "No component matched"
 rules = []
-
-# Vulnerability kinds: the same names as the "Role / Kind" column of the review file, so a report and a review issue share one vocabulary.
-kinds = [
-  "validation",
-  "authorization",
-  "resource-exhaustion",
-  "state-wedge",
-  "poisoning",
-  "supply-chain",
-  "secrets",
-  "information-disclosure",
-  "classification",
-  "cryptography",
-  "consensus",
-  "economics",
-  "key-management",
-  "injection",
-  "memory-safety",
-  "network",
-  "configuration",
-  "unknown",
-]
 
 # Seeds for the kind when the report has a CWE and the classify task is not run; the task may choose another kind.
 [cwe_to_kind]

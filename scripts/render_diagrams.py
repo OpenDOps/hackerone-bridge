@@ -110,7 +110,13 @@ def ensure_bundle(explicit: str | None) -> Path:
         sys.exit("npm is required to download mermaid " + MERMAID_VERSION)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
-        subprocess.run(["npm", "pack", f"mermaid@{MERMAID_VERSION}", "--silent"], cwd=work, check=True, capture_output=True, text=True)
+        subprocess.run(
+            ["npm", "pack", f"mermaid@{MERMAID_VERSION}", "--silent"],
+            cwd=work,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         archive = next(Path(work).glob("mermaid-*.tgz"))
         with tarfile.open(archive) as tar:
             member = tar.extractfile("package/dist/mermaid.min.js")
@@ -122,7 +128,12 @@ def ensure_bundle(explicit: str | None) -> Path:
 
 def chrome_command(chrome: str) -> list[str]:
     """The Chrome launcher: a universal binary started from an x64 shell runs its x64 slice under Rosetta, so an arm64 Mac starts it as arm64."""
-    arm64_hardware = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True).stdout.strip() == "1"
+    arm64_hardware = (
+        subprocess.run(
+            ["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True
+        ).stdout.strip()
+        == "1"
+    )
     if arm64_hardware and os.uname().machine == "x86_64":
         return ["arch", "-arm64", chrome]
     return [chrome]
@@ -164,7 +175,9 @@ def collect(targets: list[Path]) -> list[Diagram]:
             for markdown in sorted(target.glob("*.md")):
                 diagrams.extend(diagrams_from_markdown(markdown))
             for source in sorted(target.glob("*.mmd")):
-                diagrams.append(Diagram(source.stem, source.read_text(encoding="utf-8"), source.name))
+                diagrams.append(
+                    Diagram(source.stem, source.read_text(encoding="utf-8"), source.name)
+                )
         elif target.suffix == ".md":
             diagrams.extend(diagrams_from_markdown(target))
         elif target.suffix == ".mmd":
@@ -174,16 +187,27 @@ def collect(targets: list[Path]) -> list[Diagram]:
     return diagrams
 
 
-def render(diagram: Diagram, out_dir: Path, work: Path, bundle: Path, chrome: str, scale: float) -> tuple[int, int]:
+def render(
+    diagram: Diagram, out_dir: Path, work: Path, bundle: Path, chrome: str, scale: float
+) -> tuple[int, int]:
     diagram_text = diagram.text.replace("</script>", "<\\/script>")
     page = work / (diagram.name + ".html")
-    page.write_text(PAGE_TEMPLATE.format(source=diagram_text, mermaid_url=bundle.resolve().as_uri()), encoding="utf-8")
+    page.write_text(
+        PAGE_TEMPLATE.format(source=diagram_text, mermaid_url=bundle.resolve().as_uri()),
+        encoding="utf-8",
+    )
     profile = work / "profile"
     profile.mkdir(exist_ok=True)
-    dump = run_chrome(chrome, profile, [f"--virtual-time-budget={VIRTUAL_TIME_BUDGET_MS}", "--dump-dom", page.resolve().as_uri()])
+    dump = run_chrome(
+        chrome,
+        profile,
+        [f"--virtual-time-budget={VIRTUAL_TIME_BUDGET_MS}", "--dump-dom", page.resolve().as_uri()],
+    )
     match = re.search(r'<pre id="out">(.*?)</pre>', dump, re.S)
     if match is None:
-        sys.exit(f"{diagram.origin}: the rendered page has no output; Chrome printed {dump[:300]!r}")
+        sys.exit(
+            f"{diagram.origin}: the rendered page has no output; Chrome printed {dump[:300]!r}"
+        )
     svg = html.unescape(match.group(1))
     if svg.startswith("RENDER ERROR") or "Syntax error in text" in svg:
         sys.exit(f"{diagram.origin}: {svg[:800]}")
@@ -206,7 +230,12 @@ def render(diagram: Diagram, out_dir: Path, work: Path, bundle: Path, chrome: st
     (out_dir / f"{diagram.name}.svg").write_text(header + svg, encoding="utf-8")
 
     shot = work / (diagram.name + "-shot.html")
-    sized = re.sub(r'<svg([^>]*?)style="[^"]*"', lambda m: f'<svg{m.group(1)}style="width: {width}px; height: {height}px"', svg, count=1)
+    sized = re.sub(
+        r'<svg([^>]*?)style="[^"]*"',
+        lambda m: f'<svg{m.group(1)}style="width: {width}px; height: {height}px"',
+        svg,
+        count=1,
+    )
     shot.write_text(SHOT_TEMPLATE.format(svg=sized), encoding="utf-8")
     shot_profile = work / "shot-profile"
     shot_profile.mkdir(exist_ok=True)
@@ -225,9 +254,20 @@ def render(diagram: Diagram, out_dir: Path, work: Path, bundle: Path, chrome: st
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("targets", nargs="+", type=Path, help="markdown files or directories of markdown files (mermaid blocks), or .mmd files")
-    parser.add_argument("--out-dir", type=Path, help="where the SVG and PNG files go; default: diagrams/ beside a markdown, the file's directory beside a .mmd")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "targets",
+        nargs="+",
+        type=Path,
+        help="markdown files or directories of markdown files (mermaid blocks), or .mmd files",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        help="where the SVG and PNG files go; default: diagrams/ beside a markdown, the file's directory beside a .mmd",
+    )
     parser.add_argument("--mermaid-js", help="path to mermaid.min.js; default is the pinned cache")
     parser.add_argument("--chrome", default=os.environ.get("H1BRIDGE_CHROME_PATH", DEFAULT_CHROME))
     parser.add_argument("--scale", type=float, default=2.0, help="device scale factor of the PNG")
@@ -257,7 +297,9 @@ def main() -> int:
                 print(f"FAIL {diagram.origin}: {error}", file=sys.stderr)
                 failures += 1
                 continue
-            print(f"rendered {diagram.name}.svg ({width}x{height}) and {diagram.name}.png from {diagram.origin}")
+            print(
+                f"rendered {diagram.name}.svg ({width}x{height}) and {diagram.name}.png from {diagram.origin}"
+            )
     return 1 if failures else 0
 
 

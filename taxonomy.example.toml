@@ -1,0 +1,201 @@
+# Taxonomy of hackerone-bridge: the categories the enrichment assigns and the comparison judges by.
+# Copy to taxonomy.toml once and commit the copy: it holds categories and rules, never report data. The loaded `version` is part of every enrichment's input_hash, so a change re-enriches the reports.
+
+version = 1
+
+[program]
+# The structured-scope asset that covers the repository, for reports the bridge imports (publishing.md §6.3); `h1b doctor` prints the exact identifier.
+repository_scope_asset = "github.com/gonka-ai/gonka"
+
+# Components: the unit of the brief, of the category views and of the comparison. Seeded from the component table of the repository's root AGENTS.md.
+# Rules are tried in order; the first match wins. `kind` is one of: asset_glob (the scope's asset identifier), path_prefix (a repository path in the title or body), regex (title or body).
+[[components]]
+id = "inference-chain"
+title = "Chain (inference-chain)"
+rules = [
+  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/**/inference-chain/**" },
+  { kind = "path_prefix", value = "inference-chain/" },
+  { kind = "regex", value = "(?i)\\bx/inference/|\\binferenced\\b|cosmos sdk|\\bwasmd\\b|cometbft|gentx|upgrade handler|begin ?block|end ?block" },
+]
+
+[[components]]
+id = "decentralized-api"
+title = "API node (decentralized-api)"
+rules = [
+  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/**/decentralized-api/**" },
+  { kind = "path_prefix", value = "decentralized-api/" },
+  { kind = "regex", value = "(?i)\\bdapi\\b|api node|/v1/participants|/v1/identity|/v1/governance/pricing|GET /versions|chain oracle" },
+]
+
+[[components]]
+id = "devshard"
+title = "Devshard host and sessions (devshard)"
+rules = [
+  { kind = "asset_glob", value = "github.com/gonka-ai/gonka/**/devshard/**" },
+  { kind = "path_prefix", value = "devshard/" },
+  { kind = "regex", value = "(?i)\\bdevshard|escrow|MsgCreateDevshardEscrow|MsgSettleDevshardEscrow|VerifyDevshardSettlement|host events|session|signed diff" },
+]
+
+[[components]]
+id = "gateway"
+title = "Gateway (devshard/cmd/gateway)"
+rules = [
+  { kind = "path_prefix", value = "devshard/cmd/gateway/" },
+  { kind = "path_prefix", value = "devshard/gatewayprotocol/" },
+  { kind = "regex", value = "(?i)\\bgateway\\b|gatewayprotocol|openai-compatible|/v1/chat/completions" },
+]
+
+[[components]]
+id = "mlnode"
+title = "ML node (mlnode)"
+rules = [
+  { kind = "path_prefix", value = "mlnode/" },
+  { kind = "regex", value = "(?i)\\bmlnode|ml node|/api/v1|proof of compute|\\bpoc\\b" },
+]
+
+[[components]]
+id = "versioned"
+title = "Version management (versioned, versiond-router)"
+rules = [
+  { kind = "path_prefix", value = "versioned/" },
+  { kind = "path_prefix", value = "versiond-router/" },
+  { kind = "regex", value = "(?i)versiond|approved version|/devshard/v[0-9]+/" },
+]
+
+[[components]]
+id = "common"
+title = "Shared Go module (common)"
+rules = [
+  { kind = "path_prefix", value = "common/" },
+  { kind = "regex", value = "(?i)\\bcommon/|gonka-ai/gonka/common" },
+]
+
+[[components]]
+id = "deployment"
+title = "Deployment, proxies and edge (deploy, proxy, edge-api)"
+rules = [
+  { kind = "path_prefix", value = "deploy/" },
+  { kind = "path_prefix", value = "proxy-ssl/" },
+  { kind = "path_prefix", value = "edge-api/" },
+  { kind = "path_prefix", value = ".github/workflows/" },
+  { kind = "regex", value = "(?i)docker compose|\\bkubernetes\\b|\\bk8s\\b|helm|nginx|traefik|cloudflare|ddos|workflow|github actions|cosmovisor|release signing" },
+]
+
+[[components]]
+id = "bridge"
+title = "Token bridge and IBC (cross-chain-transfers)"
+rules = [
+  { kind = "regex", value = "(?i)\\bbridge\\b|\\bibc\\b|ethereum|usdt|gnk token|erc-?20|channel" },
+]
+
+[[components]]
+id = "docs-and-process"
+title = "Documentation, governance and process"
+rules = [
+  { kind = "regex", value = "(?i)\\bdocs/|proposals/|governance proposal|upgrade proposal|AGENTS\\.md|SECURITY\\.md|bounty program" },
+]
+
+[[components]]
+id = "unmapped"
+title = "No component matched"
+rules = []
+
+# Vulnerability kinds: the same names as the "Role / Kind" column of the review file, so a report and a review issue share one vocabulary.
+kinds = [
+  "validation",
+  "authorization",
+  "resource-exhaustion",
+  "state-wedge",
+  "poisoning",
+  "supply-chain",
+  "secrets",
+  "information-disclosure",
+  "classification",
+  "cryptography",
+  "consensus",
+  "economics",
+  "key-management",
+  "injection",
+  "memory-safety",
+  "network",
+  "configuration",
+  "unknown",
+]
+
+# Seeds for the kind when the report has a CWE and the classify task is not run; the task may choose another kind.
+[cwe_to_kind]
+"CWE-190" = "validation"
+"CWE-191" = "validation"
+"CWE-20" = "validation"
+"CWE-22" = "validation"
+"CWE-284" = "authorization"
+"CWE-285" = "authorization"
+"CWE-306" = "authorization"
+"CWE-862" = "authorization"
+"CWE-863" = "authorization"
+"CWE-400" = "resource-exhaustion"
+"CWE-409" = "resource-exhaustion"
+"CWE-770" = "resource-exhaustion"
+"CWE-352" = "authorization"
+"CWE-79" = "injection"
+"CWE-89" = "injection"
+"CWE-94" = "injection"
+"CWE-787" = "memory-safety"
+"CWE-416" = "memory-safety"
+"CWE-200" = "information-disclosure"
+"CWE-209" = "information-disclosure"
+"CWE-327" = "cryptography"
+"CWE-328" = "cryptography"
+"CWE-347" = "cryptography"
+"CWE-330" = "cryptography"
+"CWE-502" = "validation"
+"CWE-915" = "injection"
+"CWE-918" = "injection"
+"CWE-362" = "state-wedge"
+"CWE-664" = "state-wedge"
+"CWE-754" = "consensus"
+"CWE-703" = "validation"
+"CWE-1188" = "configuration"
+"CWE-1395" = "supply-chain"
+"CWE-829" = "supply-chain"
+"CWE-321" = "secrets"
+"CWE-798" = "secrets"
+"CWE-916" = "cryptography"
+
+# The why-not list of compare.md §6: closed, each with the artefact of the review skill a lesson points at.
+[[why_codes]]
+code = "no_covering_run"
+target = "review trigger"
+[[why_codes]]
+code = "question_missing"
+target = "security-audit-review/domains, reference.md"
+[[why_codes]]
+code = "evidence_unread"
+target = "review-core/rule-register.md, Phase 1 map"
+[[why_codes]]
+code = "found_not_confirmed"
+target = "Phase 3 verifier and 3c challenge briefs"
+[[why_codes]]
+code = "severity_underated"
+target = "reference.md severity rubric"
+[[why_codes]]
+code = "accepted_or_overstated"
+target = "review-core/decision-gate.md"
+[[why_codes]]
+code = "spec_gap"
+target = "review-core/spec-audit.md"
+[[why_codes]]
+code = "needs_runtime"
+target = "review-core/oracle.md"
+[[why_codes]]
+code = "environment_or_infra"
+target = "dev-versus-production delta questions"
+[[why_codes]]
+code = "third_party"
+target = "at-risk-libs.py, library inventory"
+[[why_codes]]
+code = "out_of_scope_by_design"
+target = "none"
+[[why_codes]]
+code = "unknown"
+target = "operator"

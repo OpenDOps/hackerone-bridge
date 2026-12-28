@@ -1,0 +1,48 @@
+sequenceDiagram
+  autonumber
+  participant OP as Operator or launchd
+  participant CLI as h1b CLI
+  participant SYNC as sync stage
+  participant H1 as HackerOne API
+  participant RAW as raw archive
+  participant DB as bridge.sqlite
+  participant JOB as job queue
+
+  OP->>CLI: h1b sync, full or incremental
+  CLI->>SYNC: run(program handle, mode)
+  SYNC->>DB: read sync_state watermarks
+  SYNC->>H1: GET /v1/programs/{handle}/structured_scopes, pages of 100
+  H1-->>SYNC: structured scopes
+  SYNC->>DB: upsert structured_scope
+  alt full sync, first run or h1b sync full
+    SYNC->>H1: GET /v1/reports?filter[program][]=handle and page[size]=100 and sort=created_at
+    loop follow links.next until absent
+      H1-->>SYNC: up to 100 report summaries
+      SYNC->>DB: upsert report rows from summaries
+    end
+    SYNC->>DB: select reports that have no detail yet
+  else incremental sync, the default
+    SYNC->>H1: GET /v1/incremental/activities?handle=handle and updated_at_after=watermark minus overlap and order=asc
+    loop follow links.next until absent
+      H1-->>SYNC: activities plus meta.max_updated_at
+      SYNC->>DB: upsert activity rows, idempotent by activity id
+    end
+    SYNC->>DB: advance the watermark only after the last page is stored
+    SYNC->>DB: affected report ids, plus reports whose last_activity_at moved
+  end
+  loop every selected report id, 4 workers, token bucket at 240 requests per minute
+    SYNC->>H1: GET /v1/reports/{id}
+    H1-->>SYNC: full report with activities, attachments, bounties, summaries
+    SYNC->>RAW: write raw/report/{id}/{fetched_at}.json.zst, keyed by content hash
+    SYNC->>DB: upsert report, report_body, activity, bounty, swag, summary, attachment
+    SYNC->>JOB: enqueue enrich and index, triage when the report is untriaged
+  end
+  opt rate limit hit
+    H1-xSYNC: 429 with Retry-After
+    SYNC->>SYNC: wait Retry-After seconds, retry the same request
+  end
+  SYNC->>H1: GET /v1/reports?filter[program][]=handle and filter[triaged_at__null]=true
+  H1-->>SYNC: the untriaged set, the safety net for a missed activity
+  SYNC->>DB: upsert the new-report set, write sync_state
+  SYNC-->>CLI: counts fetched, changed, new, untriaged
+  CLI-->>OP: summary table

@@ -1,0 +1,151 @@
+# hackerone-bridge configuration. Copy to config.toml; the copy is git-ignored.
+# One strict file: config.py rejects every key that is not listed here, and `h1b config validate` prints the resolved values.
+# Secrets never go in this file: tokens come from the environment or from the macOS Keychain (see [h1] and [github]).
+
+version = 1
+
+[program]
+# HackerOne program handle; `h1b doctor` confirms it with GET /v1/me/programs.
+handle = "gonka"
+# The repository whose security advisories the bridge manages.
+github_owner = "gonka-ai"
+github_repo = "gonka"
+# The package entry of every advisory (design decision D8): the Go module paths of the monorepo are not what a `go` ecosystem advisory would match.
+advisory_package_ecosystem = "other"
+advisory_package_name = "gonka"
+# The tag format of releases, used for vulnerable_version_range and patched_versions; confirm with `gh api repos/gonka-ai/gonka/tags`.
+release_tag_prefix = "v"
+
+[storage]
+# Outside the repository, so no report text can be committed by accident.
+data_dir = "~/.local/share/hackerone-bridge"
+raw_compression = "zstd"
+
+[h1]
+base_url = "https://api.hackerone.com/v1"
+api_identifier_env = "H1BRIDGE_H1_API_IDENTIFIER"
+api_token_env = "H1BRIDGE_H1_API_TOKEN"
+keychain_service = "hackerone-bridge"
+page_size = 100
+# 80 percent of the documented limits: reads 300 per minute on report pages, writes 25 per 20 seconds.
+read_requests_per_minute = 240
+write_requests_per_20_seconds = 20
+concurrency = 4
+# The incremental activities query starts this many seconds behind the watermark.
+activity_overlap_seconds = 300
+attachments_enabled = false
+attachment_max_bytes = 26214400
+attachments_total_max_bytes = 536870912
+
+[github]
+base_url = "https://api.github.com"
+api_version = "2026-03-10"
+# GH_TOKEN, then `gh auth token`, then the Keychain item <keychain_service>/github.
+token_env = "GH_TOKEN"
+keychain_service = "hackerone-bridge"
+
+# Named OpenAI-compatible endpoints. `kind` is "openai-chat" or "openai-embeddings".
+# The model ids below are examples from the operator's model catalog of 2026-12-27; `h1b doctor` verifies each before it is used.
+[[models]]
+name = "deepseek-flash"
+kind = "openai-chat"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+model = "deepseek-flash"
+
+[[models]]
+name = "glm-5.4"
+kind = "openai-chat"
+base_url = "https://api.z.ai/api/paas/v4"
+api_key_env = "ZAI_API_KEY"
+model = "glm-5.4"
+
+[[models]]
+name = "local-ollama"
+kind = "openai-chat"
+base_url = "http://127.0.0.1:11434/v1"
+api_key_env = ""
+model = "qwen3"
+
+[[models]]
+name = "embeddings"
+kind = "openai-embeddings"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+model = "bge-m3"
+dimensions = 1024
+
+# One row per task class. The first model of `models` that answers serves the call; the chain is the fallback order.
+# DeepSeek Flash comes before GLM Flash, as the standing preference for bulk work says.
+[[routing.tasks]]
+task = "summary"
+models = ["deepseek-flash", "glm-5.4", "local-ollama"]
+temperature = 0.0
+max_input_chars = 60000
+
+[[routing.tasks]]
+task = "classify"
+models = ["deepseek-flash", "glm-5.4", "local-ollama"]
+temperature = 0.0
+max_input_chars = 60000
+
+[[routing.tasks]]
+task = "duplicate_judge"
+models = ["glm-5.4", "deepseek-flash", "local-ollama"]
+temperature = 0.0
+max_input_chars = 40000
+
+[[routing.tasks]]
+task = "compare_judge"
+models = ["glm-5.4", "deepseek-flash", "local-ollama"]
+temperature = 0.0
+max_input_chars = 40000
+
+[[routing.tasks]]
+task = "advisory_writer"
+models = ["glm-5.4", "deepseek-flash", "local-ollama"]
+temperature = 0.0
+max_input_chars = 60000
+
+[embeddings]
+# "hosted" uses the [[models]] row of kind openai-embeddings; "local" uses sentence-transformers with local_model.
+backend = "hosted"
+local_model = "BAAI/bge-m3"
+batch_size = 32
+
+[llm]
+daily_token_budget = 20000000
+request_timeout_seconds = 120
+max_retries = 3
+
+[enrich]
+summary_sentences_min = 2
+summary_sentences_max = 4
+
+[search]
+rrf_k = 60
+top_k = 20
+
+[dedupe]
+candidates = 20
+judged = 8
+confirm_threshold = 0.85
+review_threshold = 0.60
+
+[compare]
+review_roots = [".review-work"]
+candidates = 20
+judged = 10
+caught_threshold = 0.70
+
+[publish]
+dry_run_default = true
+advisory_title_prefix = "[H1 #{report_id}] "
+comment_marker_prefix = "<!-- hackerone-bridge:"
+disclosure_substate = "full"
+# Unset: no Discord notices.
+discord_webhook_env = "H1BRIDGE_DISCORD_WEBHOOK"
+
+[web]
+host = "127.0.0.1"
+port = 8765

@@ -1,0 +1,34 @@
+sequenceDiagram
+  autonumber
+  participant OP as Operator
+  participant CLI as h1b compare
+  participant FS as .review-work review files
+  participant PARSER as review-file parser
+  participant DB as bridge.sqlite
+  participant SRCH as hybrid search
+  participant LLM as LLM, task compare_judge
+  participant OUT as compare/{id}.md and lessons
+
+  OP->>CLI: h1b compare register-reviews
+  CLI->>FS: scan every security-audit and design review markdown
+  FS-->>PARSER: review markdown
+  PARSER->>PARSER: header with PR, head sha and date, Decisions, Issues table, issue sections
+  PARSER->>DB: review_run and review_issue rows, idempotent by path and sha
+  OP->>CLI: h1b compare run, reports new-since 2026-11-01, component devshard
+  CLI->>DB: select HackerOne reports in the window and component
+  CLI->>DB: select review runs that cover the component and predate the fix
+  loop each report
+    CLI->>SRCH: query with summary, entities and code paths, top 20
+    SRCH-->>CLI: candidate review issues
+    CLI->>CLI: gates on component overlap, path overlap and run date
+    CLI->>LLM: compare_judge for the report against at most 10 issues
+    LLM-->>CLI: verdict, why_code, confidence, evidence
+    CLI->>DB: comparison_item rows
+  end
+  CLI->>CLI: metrics, recall by component, kind, severity and bounty
+  CLI->>CLI: lessons, each why_code mapped to a proposed question, rule or rubric note
+  CLI->>DB: lesson rows with status proposed
+  CLI->>OUT: comparison report markdown
+  CLI-->>OP: path, caught, partial, missed and not_reviewable counts
+  OP->>CLI: h1b compare lessons export for the comparison id
+  CLI-->>OP: proposals.md for the skill-change plan, never applied by the tool

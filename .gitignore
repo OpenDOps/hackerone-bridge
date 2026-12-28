@@ -1,0 +1,27 @@
+# Compiled and cached artefacts
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# The operator's machine-specific configuration; config.example.toml is the committed template
+config.toml
+
+# Data guards: the data directory belongs outside the repository (~/.local/share/hackerone-bridge);
+# these are here only so an accidental repoint cannot be committed.
+data/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+log/
+exports/
+
+# Environment and editor noise
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/

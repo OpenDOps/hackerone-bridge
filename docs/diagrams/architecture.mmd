@@ -1,0 +1,72 @@
+flowchart LR
+  subgraph OP["Operator machine"]
+    TERM["Terminal<br/>h1b CLI"]
+    BROWSER["Browser<br/>http://127.0.0.1:8765"]
+    CRON["launchd<br/>h1b run every 15 min"]
+  end
+
+  subgraph EXT["External services"]
+    H1["HackerOne API v1<br/>program (organization) token"]
+    GH["GitHub REST API<br/>repository security advisories, PRs, tags, releases"]
+    LLM["LLM endpoints<br/>OpenAI-compatible chat completions"]
+    EMB["Embedding endpoint<br/>hosted /embeddings or local sentence-transformers"]
+    REV["Review files<br/>.review-work/** review markdown"]
+  end
+
+  subgraph APP["h1bridge Python package"]
+    CLI["cli.py<br/>Typer command groups"]
+    WEB["web/<br/>FastAPI + Jinja + htmx, loopback only"]
+    subgraph PIPE["Pipeline stages, each resumable through the job queue"]
+      S1["sync<br/>scopes, reports, activities, attachments"]
+      S2["enrich<br/>scope, component, kind, CWE, summary"]
+      S3["index<br/>FTS5, identifier tokens, vectors"]
+      S4["triage<br/>new-report set, duplicate candidates, judge"]
+      S5["brief<br/>module x scope x severity x kind"]
+      S6["compare<br/>review registry, matcher, judge, lessons"]
+      S7["publish<br/>plan, gates, idempotent writes"]
+    end
+    SRV["search/<br/>reciprocal rank fusion"]
+    EXP["export/<br/>corpus, known, html"]
+    LLMC["llm/<br/>routing, JSON-schema calls, token log"]
+  end
+
+  subgraph DATA["Data directory, outside the repository"]
+    DB[("bridge.sqlite<br/>tables + FTS5 + sqlite-vec")]
+    RAW[("raw/report/id/ts.json.zst<br/>content-addressed, immutable")]
+    ATT[("attachments/<br/>quarantined, sha256, size-capped")]
+    OUT[("compare/, exports/, log/<br/>markdown, JSONL, audit log")]
+  end
+
+  TERM --> CLI
+  CRON --> CLI
+  BROWSER --> WEB
+  CLI --> S1
+  CLI --> S2
+  CLI --> S3
+  CLI --> S4
+  CLI --> S5
+  CLI --> S6
+  CLI --> S7
+  CLI --> SRV
+  CLI --> EXP
+  WEB --> DB
+  S1 --> H1
+  S7 --> H1
+  S7 --> GH
+  S2 --> LLMC
+  S4 --> LLMC
+  S6 --> LLMC
+  S6 --> REV
+  S3 --> EMB
+  LLMC --> LLM
+  S1 --> RAW
+  RAW --> DB
+  S1 --> ATT
+  S2 --> DB
+  S3 --> DB
+  S4 --> DB
+  S5 --> OUT
+  S6 --> OUT
+  S7 --> DB
+  SRV --> DB
+  EXP --> OUT

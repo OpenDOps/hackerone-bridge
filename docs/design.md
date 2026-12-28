@@ -567,15 +567,15 @@ One strict file, `config.toml`, validated by the pydantic models of `config.py`;
 
 ## 11. Milestones
 
-| Milestone | Delivers | Done when |
-| --- | --- | --- |
-| M0 Skeleton | Project, config, taxonomy, schema, clients, `doctor`, `auth login` | `h1b doctor` passes against the real program with read permissions |
-| M1 Sync and search | Full and incremental sync, raw archive, FTS, `report get`, `search --mode fts` | A re-run of the incremental sync changes nothing on a quiet program; the fixtures tests pass |
-| M2 Enrichment and brief | Rules, `summary` and `classify`, `enrich`, `brief`, `export known` | Every report has a summary and a component with a recorded source; the brief names module and scope |
-| M3 Vectors and triage | `BAAI/bge-m3` embeddings into the LanceDB tables, hybrid search, duplicate candidates and judge, `triage list/decide/apply`, web UI v1 | The operator triages a new report from the brief to the applied decision without another tool |
-| M4 Compare | Review-file parser, registry, matcher, judge, lessons, `compare/<id>.md`, `proposals.md` | One comparison over the existing review runs and the reports of the same window is read and judged useful |
-| M5 Publish | `plan`, `import-h1`, `draft-advisory`, `comment`, `advisory`, CVE sync, publication page | One real advisory is drafted, linked in a HackerOne comment, published and its CVE written back |
-| M6 Operations | launchd job, `status`, `backup`, `log tail`, category pages, `export corpus` | A week of unattended runs; the corpus export feeds one review run through `--known` |
+| Milestone | Delivers | Done when | Status |
+| --- | --- | --- | --- |
+| M0 Skeleton | Project, config, taxonomy, schema, clients, `doctor`, `auth login` | `h1b doctor` passes against the real program with read permissions | code complete 2026-12-28 (`d6ad7da`); done-when closes when the operator runs `h1b auth login` |
+| M1 Sync and search | Full and incremental sync, raw archive, FTS, `report get`, `search --mode fts` | A re-run of the incremental sync changes nothing on a quiet program; the fixtures tests pass | pending |
+| M2 Enrichment and brief | Rules, `summary` and `classify`, `enrich`, `brief`, `export known` | Every report has a summary and a component with a recorded source; the brief names module and scope | pending |
+| M3 Vectors and triage | `BAAI/bge-m3` embeddings into the LanceDB tables, hybrid search, duplicate candidates and judge, `triage list/decide/apply`, web UI v1 | The operator triages a new report from the brief to the applied decision without another tool | pending |
+| M4 Compare | Review-file parser, registry, matcher, judge, lessons, `compare/<id>.md`, `proposals.md` | One comparison over the existing review runs and the reports of the same window is read and judged useful | pending |
+| M5 Publish | `plan`, `import-h1`, `draft-advisory`, `comment`, `advisory`, CVE sync, publication page | One real advisory is drafted, linked in a HackerOne comment, published and its CVE written back | pending |
+| M6 Operations | launchd job, `status`, `backup`, `log tail`, category pages, `export corpus` | A week of unattended runs; the corpus export feeds one review run through `--known` | pending |
 
 ## 12. Open questions for the operator
 

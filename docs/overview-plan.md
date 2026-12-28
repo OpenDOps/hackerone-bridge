@@ -171,16 +171,18 @@ Parallel: releases/gates and templates are disjoint; the advisory flow needs a l
 
 ## 6. Suggested sequencing
 
-| Step | Lane A (ingest, store) | Lane B (intelligence) | Lane C (integration, publish) |
-| --- | --- | --- | --- |
-| 1 | M0 schema, repository, jobs, rawstore | M0 config and taxonomy loaders | M0 cli, doctor, auth, audit |
-| 2 | M1 full sync, raw archive end-to-end | M2 llm stack, wrapper, prompts | M5 releases and gates |
-| 3 | M1 detail worker, incremental sync | M2 rules, classify, summarizer | M5 templates, write path |
-| 4 | M1 attachments, FTS, read commands — M1 exit smoke | M2 brief and known export — needs reports from step 3 | M5 import-h1 |
-| 5 | integration: M1 done-when checklist | M3 embedder, LanceDB, indexer | M5 advisory flow (operator approved) |
-| 6 | support lane B: schema additions via the integrator | M3 hybrid search, duplicates, decisions — M3 exit smoke | M3/M6 web UI v1 |
-| 7 | integrator review of lane B and C | M4 parser, registry (could start at step 3) | M6 runner, schedule, status, backup |
-| 8 | M6 corpus export and category pages with lane C | M4 matcher, judge, lessons — M4 exit smoke | M6 unattended week, fixes |
+The Status column is the progress tracker: it updates at every milestone boundary, and the Milestones column traces each step back to the work items of §3.
+
+| Step | Milestones | Lane A (ingest, store) | Lane B (intelligence) | Lane C (integration, publish) | Status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | M0 | schema, repository, jobs, rawstore | config and taxonomy loaders | cli, doctor, auth, audit | done 2026-12-28 (`d6ad7da`); M0's done-when closes with the operator's `h1b auth login` |
+| 2 | M1 + M2 + M5 | full sync, raw archive end-to-end | llm stack, wrapper, prompts | releases and gates | pending |
+| 3 | M1 + M2 + M5 | detail worker, incremental sync | rules, classify, summarizer | templates, write path | pending |
+| 4 | M1 + M2 | attachments, FTS, read commands — M1 exit smoke | brief and known export — needs reports from step 3 | import-h1 | pending |
+| 5 | M1 + M3 + M5 | integration: M1 done-when checklist | embedder, LanceDB, indexer | advisory flow (operator approved) | pending |
+| 6 | M3 + M6 | support lane B: schema additions via the integrator | hybrid search, duplicates, decisions — M3 exit smoke | web UI v1 | pending |
+| 7 | M4 + M6 | integrator review of lanes B and C | parser, registry (could start at step 3) | runner, schedule, status, backup | pending |
+| 8 | M4 + M6 | corpus export and category pages with lane C | matcher, judge, lessons — M4 exit smoke | unattended week, fixes | pending |
 
 Steps 1–3 run three lanes in parallel; from step 4 the lanes hand work to each other through the checkpoints of §4.
 
